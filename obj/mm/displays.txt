@@ -1,0 +1,8 @@
+Forest Focus display snapshot 2026-11-14T20:54:08
+* \\.\DISPLAY1 (0,0,3840,2400) @250%  work=(0,0,3840,2280)  island window=(1990,-10,2170,90)
+    key=\\?\DISPLAY#BOE0C80#5&12d0b8f5&0&UID512#{e6f07b5f-ee97-4a90-b076-33f57bf4eaa7}
+  \\.\DISPLAY6 (3840,2124,5760,3204) @100%  work=(3840,2124,5760,3156)  island window=(4764,2124,4836,2164)
+    key=\\?\DISPLAY#SAM76E2#5&15c3f339&0&UID409857#{e6f07b5f-ee97-4a90-b076-33f57bf4eaa7}
+  \\.\DISPLAY10 (3624,3204,5984,4844) @225%  work=(3624,3204,5984,4736)  island window=(4722,3204,4885,3295)
+    key=\\?\DISPLAY#Default_Monitor#1&1efbcd86&2&UID257#{e6f07b5f-ee97-4a90-b076-33f57bf4eaa7}
+HeyClicky: HeyClicky island at (1846,11,1994,29) (detected from screen pixels)

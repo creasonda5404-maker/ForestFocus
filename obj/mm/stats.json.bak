@@ -1,0 +1,28 @@
+{
+  "AllTimeBreakSecs": 0,
+  "AllTimeBreaks": 0,
+  "AllTimeIntervals": 0,
+  "AllTimeStudy": 180.0233801,
+  "Days": {
+    "2026-11-14": {
+      "BreakSecs": 0,
+      "Breaks": 0,
+      "Intervals": 0,
+      "Study": 180.0233801
+    }
+  },
+  "LongestSession": 0,
+  "Sessions": [
+    {
+      "BreakSecs": 0,
+      "Breaks": 0,
+      "End": "2026-11-14T20:57:09",
+      "Id": "8c494d88cdae481f88513649705d2992",
+      "Intervals": 0,
+      "Open": true,
+      "Start": "2026-11-14T20:54:08",
+      "Study": 180.0233801
+    }
+  ],
+  "Version": 1
+}

@@ -1,0 +1,58 @@
+{
+  "AllTimeBreakSecs": 13.7977287,
+  "AllTimeBreaks": 3,
+  "AllTimeIntervals": 3,
+  "AllTimeStudy": 73.671091500000017,
+  "Days": {
+    "2026-11-14": {
+      "BreakSecs": 13.7977287,
+      "Breaks": 3,
+      "Intervals": 3,
+      "Study": 73.671091500000017
+    }
+  },
+  "LongestSession": 39.484018,
+  "Sessions": [
+    {
+      "BreakSecs": 12,
+      "Breaks": 3,
+      "End": "2026-11-14T23:15:23",
+      "Id": "b530e67eafd44cb8bb79709e09f6e28a",
+      "Intervals": 3,
+      "Open": false,
+      "Start": "2026-11-14T23:14:41",
+      "Study": 30.210138399999998
+    },
+    {
+      "BreakSecs": 1.7977287,
+      "Breaks": 0,
+      "End": "2026-11-14T23:16:07",
+      "Id": "f63a38c3990d4775a64cb3f141f0ead5",
+      "Intervals": 0,
+      "Open": false,
+      "Start": "2026-11-14T23:15:25",
+      "Study": 39.484018
+    },
+    {
+      "BreakSecs": 0,
+      "Breaks": 0,
+      "End": "2026-11-14T23:16:12",
+      "Id": "06eae80dce1c4f099498c354453dc87d",
+      "Intervals": 0,
+      "Open": false,
+      "Start": "2026-11-14T23:16:08",
+      "Study": 3.9769351
+    },
+    {
+      "BreakSecs": 0,
+      "Breaks": 0,
+      "End": "2026-11-14T23:16:14",
+      "Id": "6ee7d1bf5b3d4d769cfbb2cf8209cef9",
+      "Intervals": 0,
+      "Open": true,
+      "Start": "2026-11-14T23:16:14",
+      "Study": 0
+    }
+  ],
+  "Version": 1
+}

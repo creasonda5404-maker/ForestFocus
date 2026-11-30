@@ -1,0 +1,47 @@
+{
+  "AnchorX": NaN,
+  "AnchorY": NaN,
+  "AutoCollapse": true,
+  "AutoCollapseSeconds": 12,
+  "BreakSeconds": 20,
+  "DailyGoalMinutes": 0,
+  "Displays": {
+    "\\\\?\\DISPLAY#BOE0C80#5&12d0b8f5&0&UID512#{e6f07b5f-ee97-4a90-b076-33f57bf4eaa7}": {
+      "Align": "Left",
+      "Custom": false,
+      "Expanded": false,
+      "OffsetX": 2005,
+      "OffsetY": 5
+    },
+    "\\\\?\\DISPLAY#SAM76E2#5&15c3f339&0&UID409857#{e6f07b5f-ee97-4a90-b076-33f57bf4eaa7}": {
+      "Align": "Center",
+      "Custom": false,
+      "Expanded": false,
+      "OffsetX": 960,
+      "OffsetY": 6
+    },
+    "\\\\?\\DISPLAY#Default_Monitor#1&1efbcd86&2&UID257#{e6f07b5f-ee97-4a90-b076-33f57bf4eaa7}": {
+      "Align": "Center",
+      "Custom": false,
+      "Expanded": false,
+      "OffsetX": 1180,
+      "OffsetY": 14
+    }
+  },
+  "Encouragement": true,
+  "Glass": false,
+  "IdlePauseMinutes": 0,
+  "LaunchAtStartup": false,
+  "MilestoneSounds": true,
+  "PillDisplay": "Countdown",
+  "QuietInFullscreen": true,
+  "ReducedMotion": "System",
+  "ResumeAfterLock": true,
+  "SessionSounds": true,
+  "SoundEnabled": true,
+  "SoundTheme": "ForestChimes",
+  "StartSessionOnLaunch": false,
+  "Theme": "Forest",
+  "Volume": 0.6,
+  "WorkMinutes": 20
+}

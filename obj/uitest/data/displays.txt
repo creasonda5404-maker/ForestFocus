@@ -1,0 +1,9 @@
+Forest Focus display snapshot 2026-11-14T23:16:14
+  \\.\DISPLAY1 (-3840,-2124,0,276) @250%  work=(-3840,-2124,0,276)  island window=(-1940,-2109,-1900,-2084)
+    key=\\?\DISPLAY#BOE0C80#5&12d0b8f5&0&UID512#{e6f07b5f-ee97-4a90-b076-33f57bf4eaa7}
+* \\.\DISPLAY6 (0,0,1920,1080) @100%  work=(0,0,1920,1080)  island window=(942,6,977,28)
+    key=\\?\DISPLAY#SAM76E2#5&15c3f339&0&UID409857#{e6f07b5f-ee97-4a90-b076-33f57bf4eaa7}
+  \\.\DISPLAY10 (-216,1080,2144,2720) @225%  work=(-216,1080,2144,2720)  island window=(1040,1090,1078,1114)
+    key=\\?\DISPLAY#Default_Monitor#1&1efbcd86&2&UID257#{e6f07b5f-ee97-4a90-b076-33f57bf4eaa7}
+HeyClicky: HeyClicky island at (897,1090,1030,1106) (detected from screen pixels)
+HeyClicky notch window (41,1080,1886,2540)
