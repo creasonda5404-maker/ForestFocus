@@ -159,7 +159,7 @@ namespace ForestFocus.App
                 r.Name = Text(c.Name, 13, "Cream", FontWeights.Normal, null);
                 int wider = c.WiderPercent(sw, sh);
                 bool bigger = sw > 0 && sh > 0 && (c.Width > sw || c.Height > sh);
-                string extra = bigger ? (svc.HasLaptopScreen ? "HDMI dummy only (RustDesk)" : "bigger than this screen") : wider == 0 ? "sharpest, widest view" : wider + "% wider";
+                string extra = bigger ? (svc.HomeHas(c.Width, c.Height) ? "NVIDIA DSR, same monitor" : "monitor can't, needs NVIDIA DSR") : wider == 0 ? "sharpest, widest view" : wider + "% wider";
                 TextBlock sub = Text(c.Size + "  ·  " + extra, 11.5, "Muted", FontWeights.Normal, null);
                 Typography.SetNumeralAlignment(sub, FontNumeralAlignment.Tabular);
                 words.Children.Add(r.Name);

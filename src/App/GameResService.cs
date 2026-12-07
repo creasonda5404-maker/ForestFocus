@@ -106,7 +106,9 @@ namespace ForestFocus.App
             ScreenModes.Screen home = ScreenModes.Home(_screens);
             _modes = home != null ? home.Modes : new List<int[]>();
             int w, h, hz;
-            if (!GameRes.PickNative(_modes, out w, out h, out hz))
+            // the monitor's own size from its EDID: NVIDIA DSR adds bigger sizes that are not the screen's real one
+            if (home != null && ScreenModes.EdidSize(home.MonitorId, out w, out h) && home.Has(w, h)) hz = GameRes.BestHz(_modes, w, h, 0);
+            else if (!GameRes.PickNative(_modes, out w, out h, out hz))
             {
                 // no list from Windows: the desktop's size is the best guess (a test run without one: 1080p)
                 hz = 0;
@@ -115,7 +117,21 @@ namespace ForestFocus.App
             NativeW = w;
             NativeH = h;
             NativeHz = hz;
-            return GameRes.Choices(w, h, hz > 0 ? GameRes.SizesAt(_modes, hz) : null);
+            List<ResChoice> list = GameRes.Choices(w, h, hz > 0 ? GameRes.SizesAt(_modes, hz) : null);
+            // Laptop res on a screen that can't run 2560 x 1600 but can (NVIDIA DSR) run 2560 x 1440: that size, on the
+            // same screen, so the monitor stays on
+            for (int i = 0; i < list.Count; i++)
+                if (list[i].Name == GameRes.LaptopName && home != null && !home.Has(GameRes.LaptopW, GameRes.LaptopH) && home.Has(2560, 1440))
+                    list[i] = new ResChoice(GameRes.LaptopName, 2560, 1440);
+            return list;
+        }
+
+        /// <summary>True when the home screen itself can run this size (its own modes, NVIDIA DSR sizes included).</summary>
+        public bool HomeHas(int w, int h)
+        {
+            if (TestArgs.Active) return w <= NativeW && h <= NativeH || TestArgs.Has("dsr") && w == 2560 && h == 1440;
+            ScreenModes.Screen home = ScreenModes.Home(_screens);
+            return home != null && home.Has(w, h);
         }
 
         /// <summary>True when another connected screen (an HDMI dummy) can run Laptop res while the home screen can't.</summary>
@@ -162,7 +178,9 @@ namespace ForestFocus.App
         public void ApplyPc(ResChoice c)
         {
             if (c == null || PcBusy) return;
-            bool laptop = c.Same(GameRes.LaptopW, GameRes.LaptopH) && !(NativeW == c.Width && NativeH == c.Height) && HasLaptopScreen;
+            // the dummy only when the home screen itself can't run the size (with DSR it can: the monitor stays on)
+            // owner's rule: the real monitor is never switched off, so the HDMI dummy is never used by a pick
+            bool laptop = false;
             int cw, ch;
             if (!laptop && !LaptopMode && ReadDesktop(out cw, out ch) && cw == c.Width && ch == c.Height) return;
             if (laptop && LaptopMode) return;
@@ -179,9 +197,9 @@ namespace ForestFocus.App
                 Raise();
                 return;
             }
-            if (!laptop && (c.Width > NativeW || c.Height > NativeH))
+            if (!laptop && !HomeHas(c.Width, c.Height))
             {
-                Problem = "This screen can't run at " + c.Size + " and there is no second screen (HDMI dummy) that can. Windows stays as it is.";
+                Problem = "Your monitor can't run " + c.Size + " (NVIDIA DSR off?). Windows stays as it is.";
                 Raise();
                 return;
             }
@@ -215,6 +233,12 @@ namespace ForestFocus.App
         {
             if (c == null) return false;
             Problem = null;
+            if (!TestArgs.Active && NativeW > 0 && !HomeHas(c.Width, c.Height))
+            {
+                Problem = "Your monitor can't run " + c.Size + " (NVIDIA DSR off?). Nothing was changed.";
+                Raise();
+                return false;
+            }
             if (GameRunning)
             {
                 Pending = c;
@@ -423,6 +447,37 @@ namespace ForestFocus.App
             foreach (Screen s in screens)
                 if (s.Device != home.Device && s.Has(w, h)) { if (s.Active) return s; if (off == null) off = s; }
             return off;
+        }
+
+        /// <summary>
+        /// A monitor's own size from its EDID (the first detailed timing), read from the registry. The monitor id from
+        /// Windows looks like MONITOR\SAM76E3\{...}\0001; the EDID sits under Enum\DISPLAY\SAM76E3\*\Device Parameters.
+        /// </summary>
+        public static bool EdidSize(string monitorId, out int w, out int h)
+        {
+            w = h = 0;
+            try
+            {
+                if (string.IsNullOrEmpty(monitorId)) return false;
+                string[] parts = monitorId.Split('\\');
+                if (parts.Length < 2) return false;
+                using (Microsoft.Win32.RegistryKey model = Microsoft.Win32.Registry.LocalMachine.OpenSubKey(@"SYSTEM\CurrentControlSet\Enum\DISPLAY\" + parts[1]))
+                {
+                    if (model == null) return false;
+                    foreach (string inst in model.GetSubKeyNames())
+                        using (Microsoft.Win32.RegistryKey dp = model.OpenSubKey(inst + @"\Device Parameters"))
+                        {
+                            byte[] e = dp == null ? null : dp.GetValue("EDID") as byte[];
+                            if (e == null || e.Length < 62) continue;
+                            w = e[56] + ((e[58] >> 4) << 8);
+                            h = e[59] + ((e[61] >> 4) << 8);
+                            if (w > 0 && h > 0) return true;
+                        }
+                }
+            }
+            catch (Exception) { }
+            w = h = 0;
+            return false;
         }
 
         /// <summary>The desktop's saved size on this screen (null = the main one).</summary>
