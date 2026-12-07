@@ -159,7 +159,7 @@ namespace ForestFocus.App
                 r.Name = Text(c.Name, 13, "Cream", FontWeights.Normal, null);
                 int wider = c.WiderPercent(sw, sh);
                 bool bigger = sw > 0 && sh > 0 && (c.Width > sw || c.Height > sh);
-                string extra = bigger ? (svc.HomeHas(c.Width, c.Height) ? "NVIDIA DSR, same monitor" : "monitor can't, needs NVIDIA DSR") : wider == 0 ? "sharpest, widest view" : wider + "% wider";
+                string extra = bigger ? "bigger than this monitor" : wider == 0 ? "sharpest, widest view" : c.Name == GameRes.LaptopName ? wider + "% wider  ·  fits the laptop" : wider + "% wider";
                 TextBlock sub = Text(c.Size + "  ·  " + extra, 11.5, "Muted", FontWeights.Normal, null);
                 Typography.SetNumeralAlignment(sub, FontNumeralAlignment.Tabular);
                 words.Children.Add(r.Name);
@@ -244,7 +244,7 @@ namespace ForestFocus.App
             int dw = 0, dh = 0;
             if (!svc.ReadDesktop(out dw, out dh)) { dw = nw; dh = nh; }
             if (svc.PcBusy) _gmPcDesc.Text = "Changing the screen…";
-            else if (svc.LaptopMode) _gmPcDesc.Text = "HDMI dummy only  ·  " + GameRes.LaptopW + " × " + GameRes.LaptopH;
+            else if (svc.LaptopMode) _gmPcDesc.Text = "HDMI dummy is on  ·  pick any size to go back to your monitor";
             else _gmPcDesc.Text = "Windows at " + dw + " × " + dh + (dw == nw && dh == nh ? "" : "  ·  no flicker");
 
             string note = null;

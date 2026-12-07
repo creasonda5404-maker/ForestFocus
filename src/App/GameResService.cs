@@ -118,11 +118,6 @@ namespace ForestFocus.App
             NativeH = h;
             NativeHz = hz;
             List<ResChoice> list = GameRes.Choices(w, h, hz > 0 ? GameRes.SizesAt(_modes, hz) : null);
-            // Laptop res on a screen that can't run 2560 x 1600 but can (NVIDIA DSR) run 2560 x 1440: that size, on the
-            // same screen, so the monitor stays on
-            for (int i = 0; i < list.Count; i++)
-                if (list[i].Name == GameRes.LaptopName && home != null && !home.Has(GameRes.LaptopW, GameRes.LaptopH) && home.Has(2560, 1440))
-                    list[i] = new ResChoice(GameRes.LaptopName, 2560, 1440);
             return list;
         }
 
@@ -140,7 +135,7 @@ namespace ForestFocus.App
             get
             {
                 if (TestArgs.Active) return TestArgs.Has("laptop-screen");
-                return ScreenModes.LaptopScreen(_screens, ScreenModes.Home(_screens), GameRes.LaptopW, GameRes.LaptopH) != null;
+                return ScreenModes.LaptopScreen(_screens, ScreenModes.Home(_screens), ScreenModes.DummyW, ScreenModes.DummyH) != null;
             }
         }
 
@@ -150,7 +145,7 @@ namespace ForestFocus.App
             get
             {
                 if (TestArgs.Active) return _fakeLaptop;
-                ScreenModes.Screen l = ScreenModes.LaptopScreen(_screens, ScreenModes.Home(_screens), GameRes.LaptopW, GameRes.LaptopH);
+                ScreenModes.Screen l = ScreenModes.LaptopScreen(_screens, ScreenModes.Home(_screens), ScreenModes.DummyW, ScreenModes.DummyH);
                 return l != null && l.Active && l.Primary;
             }
         }
@@ -382,6 +377,9 @@ namespace ForestFocus.App
 
         private static string _homeId;
 
+        /// <summary>The HDMI dummy's size: a second screen that can run it while the monitor can't is the dummy.</summary>
+        public const int DummyW = 2560, DummyH = 1600;
+
         private static DEVMODE New()
         {
             var dm = new DEVMODE();
@@ -430,10 +428,10 @@ namespace ForestFocus.App
             if (screens == null || screens.Count == 0) return null;
             // the monitor seen as home before (it is off while the dummy runs alone)
             if (_homeId != null) foreach (Screen s in screens) if (s.MonitorId == _homeId) return s;
-            // else: a screen that can't run Laptop res (a dummy can), highest refresh rate first; else just the fastest
+            // else: the switched-on screen with the highest refresh rate (switched-off outputs list made-up modes); else the fastest
             Screen best = null;
             foreach (Screen s in screens)
-                if (!s.Has(GameRes.LaptopW, GameRes.LaptopH) && (best == null || s.MaxHz > best.MaxHz || (s.MaxHz == best.MaxHz && s.Active && !best.Active))) best = s;
+                if (s.Active && (best == null || s.MaxHz > best.MaxHz)) best = s;
             if (best == null) foreach (Screen s in screens) if (best == null || s.MaxHz > best.MaxHz || (s.MaxHz == best.MaxHz && s.Active && !best.Active)) best = s;
             if (best.Active && best.Primary && !string.IsNullOrEmpty(best.MonitorId)) _homeId = best.MonitorId;
             return best;
@@ -572,7 +570,7 @@ namespace ForestFocus.App
             }
             string err = Stage(home, w, h, 0, 0, true);
             if (err != null) return err;
-            Screen lap = LaptopScreen(all, home, GameRes.LaptopW, GameRes.LaptopH);
+            Screen lap = LaptopScreen(all, home, ScreenModes.DummyW, ScreenModes.DummyH);
             if (lap != null && lap.Active) Detach(lap);
             return Commit();
         }

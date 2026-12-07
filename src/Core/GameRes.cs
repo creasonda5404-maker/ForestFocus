@@ -44,7 +44,7 @@ namespace ForestFocus.Core
         // stretched sizes, mildest first; each is offered only when the screen can show it (at full refresh rate)
         private static readonly int[][] Stretched = { new[] { 1680, 1050 }, new[] { 1440, 1080 }, new[] { 1280, 1024 } };
         private static readonly string[] StretchedNames = { "Light stretch", "True stretch", "Max stretch" };
-        public const int LaptopW = 2560, LaptopH = 1600;
+        public const int LaptopW = 1680, LaptopH = 1050;   // the laptop's 16:10 shape at a size the monitor runs natively
         public const string LaptopName = "Laptop res";
 
         private static readonly string[] WidthKeys = { "ResolutionSizeX", "LastUserConfirmedResolutionSizeX", "DesiredScreenWidth", "LastUserConfirmedDesiredScreenWidth" };
@@ -65,10 +65,9 @@ namespace ForestFocus.Core
                 int w = Stretched[i][0], h = Stretched[i][1];
                 if (h > screenH || (double)w / h >= (double)screenW / screenH - 0.01) continue;
                 if (modes != null && !modes.Contains(w.ToString(CultureInfo.InvariantCulture) + "x" + h.ToString(CultureInfo.InvariantCulture))) continue;
-                list.Add(new ResChoice(StretchedNames[i], w, h));
+                // the laptop's shape (16:10): named Laptop res, it fills the laptop's screen over RustDesk with no bars
+                list.Add(new ResChoice(w == LaptopW && h == LaptopH ? LaptopName : StretchedNames[i], w, h));
             }
-            // the owner's laptop size: always offered and pickable (owner's choice), even on a screen that can't show it
-            if (!(screenW == LaptopW && screenH == LaptopH)) list.Add(new ResChoice(LaptopName, LaptopW, LaptopH));
             return list;
         }
 
