@@ -45,7 +45,22 @@ namespace ForestFocus.App
         [DllImport("shcore.dll")] public static extern int GetDpiForMonitor(IntPtr hMon, int type, out uint dpiX, out uint dpiY);
         [DllImport("shell32.dll")] public static extern int SHQueryUserNotificationState(out int state);
         [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out RECT r);
+        [DllImport("user32.dll", EntryPoint = "GetForegroundWindow")] private static extern IntPtr GetForegroundWindowRaw();
+        public static IntPtr GetForegroundWindowSafe() { try { return GetForegroundWindowRaw(); } catch (Exception) { return IntPtr.Zero; } }
         [DllImport("user32.dll")] private static extern short GetAsyncKeyState(int vk);
+        [DllImport("user32.dll")] private static extern IntPtr WindowFromPoint(POINT p);
+        [DllImport("user32.dll")] private static extern IntPtr GetAncestor(IntPtr h, uint flags);
+
+        /// <summary>The window at the top of a window's parent / owner chain (3 = GA_ROOTOWNER); read-only.</summary>
+        public static IntPtr RootOwner(IntPtr h)
+        {
+            try { return h == IntPtr.Zero ? IntPtr.Zero : GetAncestor(h, 3); } catch (Exception) { return IntPtr.Zero; }
+        }
+
+        public static IntPtr RootOwnerAt(POINT p)
+        {
+            try { return RootOwner(WindowFromPoint(p)); } catch (Exception) { return IntPtr.Zero; }
+        }
 
         /// <summary>Left or right mouse button currently down (only the two mouse buttons are ever queried).</summary>
         public static bool MouseButtonDown()

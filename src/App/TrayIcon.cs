@@ -33,7 +33,6 @@ namespace ForestFocus.App
             menu.Items.Add(new ToolStripSeparator());
             // Positioning acts on the island of the display under the mouse; "Reset" acts on all of them.
             var pos = new ToolStripMenuItem("Island position");
-            pos.DropDownItems.Add(new ToolStripMenuItem("Snap beside HeyClicky", null, (s, e) => _c.Manager.Nearest().SnapBesideHeyClicky()));
             pos.DropDownItems.Add(new ToolStripMenuItem("Center on this monitor", null, (s, e) => _c.Manager.Nearest().CenterOnMonitor()));
             pos.DropDownItems.Add(new ToolStripMenuItem("Restore saved position", null, (s, e) => _c.Manager.Nearest().GoHome()));
             pos.DropDownItems.Add(new ToolStripMenuItem("Save current position as home", null, (s, e) => _c.Manager.Nearest().SaveCurrentAsHome()));

@@ -49,7 +49,7 @@ namespace ForestFocus.App
 
         private void UpdateOutsideWatch()
         {
-            bool any = _windows.Values.Any(w => w.IsDashOpen && w.IsVisible);
+            bool any = !_c.Offscreen && _windows.Values.Any(w => w.IsDashOpen && w.IsVisible && w.MayFold(FoldWhy.OutsideClick));
             if (any && !_outside.IsEnabled) { _wasDown = Native.MouseButtonDown(); _outside.Start(); }
             else if (!any && _outside.IsEnabled) _outside.Stop();
         }
@@ -65,7 +65,7 @@ namespace ForestFocus.App
             foreach (IslandWindow w in _windows.Values.ToList())
             {
                 if (!w.IsDashOpen || !w.IsVisible) continue;
-                if (!w.WindowPx.Contains(p.X, p.Y)) w.Collapse();
+                if (!w.WindowPx.Contains(p.X, p.Y) && !w.OwnsPoint(p) && w.MayFold(FoldWhy.OutsideClick)) w.Collapse();
             }
             UpdateOutsideWatch();
         }
@@ -80,6 +80,7 @@ namespace ForestFocus.App
 
         public IEnumerable<IslandWindow> Windows { get { return _windows.Values; } }
         public IList<DisplayInfo> DisplaysNow { get { return _displays; } }
+        public IslandWindow WindowOn(DisplayInfo d) { IslandWindow w; return d != null && _windows.TryGetValue(d.Key, out w) ? w : null; }
 
         /// <summary>Display configuration changed (dock/undock, connect/disconnect, resolution, scaling): debounce, then reconcile.</summary>
         public void ScheduleReconcile()
@@ -132,7 +133,7 @@ namespace ForestFocus.App
                     sb.AppendLine((d.Primary ? "* " : "  ") + d + "  work=" + d.Work + "  island window=" + (w != null ? w.WindowPx.ToString() : "-"));
                     sb.AppendLine("    key=" + d.Key);
                 }
-                sb.AppendLine("HeyClicky: " + HeyClickyStatus);
+                sb.AppendLine("Placement: " + HeyClickyStatus);
                 if (_notchHwnd != IntPtr.Zero) sb.AppendLine("HeyClicky notch window " + _notchRect);
                 System.IO.File.WriteAllText(System.IO.Path.Combine(_c.DataDir, "displays.txt"), sb.ToString());
             }
@@ -143,39 +144,14 @@ namespace ForestFocus.App
 
         private void ProbeHeyClicky()
         {
+            // HeyClicky is gone from this PC: islands simply sit at the top centre (or wherever you dragged them).
+            // The placement maths for sitting beside another island stays in Core, unused and fully tested.
             _lastProbeUtc = DateTime.UtcNow;
-            Native.RECT n;
-            IntPtr hwnd;
-            if (!Native.TryFindHeyClickyNotch(out n, out hwnd))
-            {
-                _notchHwnd = IntPtr.Zero;
-                _island = null;
-                _islandDisplayKey = null;
-                HeyClickyStatus = "HeyClicky not running - islands use top-centre placement";
-                return;
-            }
-            var notch = new PxRect(n.Left, n.Top, n.Right, n.Bottom);
-            bool notchMoved = _notchHwnd != hwnd || notch.L != _notchRect.L || notch.T != _notchRect.T || notch.R != _notchRect.R || notch.B != _notchRect.B;
-            _notchHwnd = hwnd;
-            _notchRect = notch;
-            var own = _windows.Values.Where(w => w.IsVisible).Select(w => w.WindowPx).ToList();
-            PxRect dummy;
-            string how;
-            PxRect? found = Displays.FindHeyClickyIsland(own, out dummy, out how);
-            if (found.HasValue)
-            {
-                _island = found;
-                DisplayInfo d = IslandLayout.DisplayAt(_displays, found.Value.CenterX, found.Value.CenterY);
-                _islandDisplayKey = d != null ? d.Key : null;
-                _probeAttempts = 0;
-                HeyClickyStatus = "HeyClicky island at " + found.Value + " (" + how + ")";
-            }
-            else
-            {
-                if (notchMoved) { _island = null; _islandDisplayKey = null; } // stale - don't trust the old rectangle
-                _probeAttempts++;
-                HeyClickyStatus = "HeyClicky notch window found, island " + how + (_island.HasValue ? "; using last known position" : "; using saved/clear-of-notch position");
-            }
+            _notchHwnd = IntPtr.Zero;
+            _island = null;
+            _islandDisplayKey = null;
+            _probeAttempts = 0;
+            HeyClickyStatus = "top-centre placement";
         }
 
         public void ReprobeHeyClicky() { ProbeHeyClicky(); }
@@ -205,12 +181,12 @@ namespace ForestFocus.App
         public void Tick()
         {
             DateTime now = DateTime.UtcNow;
-            if ((now - _lastPollUtc).TotalSeconds >= 3)
+            if (_notchHwnd != IntPtr.Zero && (now - _lastPollUtc).TotalSeconds >= 3)
             {
                 _lastPollUtc = now;
-                Native.RECT n;
-                IntPtr hwnd;
-                bool present = Native.TryFindHeyClickyNotch(out n, out hwnd);
+                Native.RECT n = new Native.RECT();
+                IntPtr hwnd = IntPtr.Zero;
+                bool present = false;
                 bool changed = present != (_notchHwnd != IntPtr.Zero) || (present && (hwnd != _notchHwnd || n.Left != _notchRect.L || n.Top != _notchRect.T || n.Right != _notchRect.R || n.Bottom != _notchRect.B));
                 // keep looking (gently) until HeyClicky's island can be identified, e.g. after a fullscreen app closes
                 bool retry = present && !_island.HasValue && (now - _lastProbeUtc).TotalSeconds >= (_probeAttempts < 4 ? 3 : _probeAttempts < 12 ? 20 : 60);
@@ -239,7 +215,7 @@ namespace ForestFocus.App
 
         public void ApplyThemeAll()
         {
-            Theme.Apply(Application.Current.Resources, _c.Settings.Theme, _c.Settings.Glass);
+            Theme.Apply(Application.Current.Resources, _c.Settings);
             foreach (IslandWindow w in _windows.Values) w.ApplyThemeBrushes();
         }
 

@@ -1,0 +1,4 @@
+obj/stage/
+obj/setup/
+obj/snap-*/
+*.bak*

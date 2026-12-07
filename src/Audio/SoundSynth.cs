@@ -6,7 +6,7 @@ namespace ForestFocus.Audio
 {
     public enum SoundTheme { ForestChimes, SoftMarimba, MorningGarden }
 
-    public enum SoundEvent { SessionStart, IntervalComplete, BreakComplete, HourMilestone, SessionEnd }
+    public enum SoundEvent { SessionStart, IntervalComplete, BreakComplete, HourMilestone, SessionEnd, TimerDone }
 
     /// <summary>
     /// Original, locally synthesized sound identity (no samples, no external assets).
@@ -99,6 +99,8 @@ namespace ForestFocus.Audio
                         new N(0.70, 5, 0.45), new N(0.70, 9, 0.5), new N(0.71, 12, 0.55),
                         new N(1.15, 4, 0.5), new N(1.15, 7, 0.55), new N(1.16, 12, 0.7), new N(1.17, 16, 0.2),
                     };
+                case SoundEvent.TimerDone: // the free timer and reminders: a soft bell, down and back up, that asks without pressing
+                    return new[] { new N(0.00, 12, 0.8), new N(0.24, 7, 0.62), new N(0.48, 12, 0.9), new N(0.49, 19, 0.1) };
                 default: // SessionEnd: warm descending close settling on a soft low chord
                     return new[]
                     {

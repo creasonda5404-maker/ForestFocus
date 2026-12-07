@@ -141,6 +141,19 @@ namespace ForestFocus.App
         /// </summary>
         public static string FullscreenDisplayName(int ownPid)
         {
+            string process;
+            int pid;
+            return FullscreenDisplayName(ownPid, out process, out pid);
+        }
+
+        /// <summary>The same, and also which program the fullscreen window belongs to (its name without ".exe", and its process id).</summary>
+        private static uint _fsPid;      // the program that last filled a display, and its name (asked once)
+        private static string _fsName;
+
+        public static string FullscreenDisplayName(int ownPid, out string process, out int processId)
+        {
+            process = null;
+            processId = 0;
             try
             {
                 IntPtr fg = GetForegroundWindow();
@@ -152,8 +165,6 @@ namespace ForestFocus.App
                 GetClassName(fg, cls, 64);
                 string c = cls.ToString();
                 if (c == "Progman" || c == "WorkerW" || c == "Shell_TrayWnd" || c == "Shell_SecondaryTrayWnd" || c == "Windows.UI.Core.CoreWindow") return null;
-                try { using (Process p = Process.GetProcessById((int)pid)) if (p.ProcessName.StartsWith("HeyClicky", StringComparison.OrdinalIgnoreCase) || p.ProcessName.StartsWith("Clicky", StringComparison.OrdinalIgnoreCase)) return null; }
-                catch { }
                 Native.RECT r;
                 if (!Native.GetWindowRect(fg, out r)) return null;
                 IntPtr mon = MonitorFromWindow(fg, 2);
@@ -164,6 +175,22 @@ namespace ForestFocus.App
                 bool autoHideTaskbar = mi.rcWork.Left == mi.rcMonitor.Left && mi.rcWork.Top == mi.rcMonitor.Top && mi.rcWork.Right == mi.rcMonitor.Right && mi.rcWork.Bottom == mi.rcMonitor.Bottom;
                 bool maximized = (Native.GetWindowLong(fg, -16) & 0x01000000) != 0;
                 if (autoHideTaskbar && maximized) return null;
+                // Only now ask which program it is, and only once per program: the answer comes from a list of every
+                // process, which is not worth making every two seconds while a game runs. (No handle to the program is
+                // opened, so a game's anti-cheat sees nothing.)
+                string name;
+                if (pid == _fsPid) name = _fsName;
+                else
+                {
+                    name = null;
+                    try { using (Process p = Process.GetProcessById((int)pid)) name = p.ProcessName; }
+                    catch { }
+                    _fsPid = pid;
+                    _fsName = name;
+                }
+                if (name != null && (name.StartsWith("HeyClicky", StringComparison.OrdinalIgnoreCase) || name.StartsWith("Clicky", StringComparison.OrdinalIgnoreCase))) return null;
+                process = name;
+                processId = (int)pid;
                 return mi.szDevice;
             }
             catch { return null; }

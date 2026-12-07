@@ -10,6 +10,7 @@ using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
 using System.Windows.Shapes;
+using System.Windows.Threading;
 using ForestFocus.Audio;
 using ForestFocus.Core;
 
@@ -20,12 +21,20 @@ namespace ForestFocus.App
     /// content (never fullscreen), never activates or takes keyboard focus, and hides while a fullscreen app is in
     /// front on its display. All islands render the same TimerEngine; each has its own position and dashboard.
     /// </summary>
-    internal sealed class IslandWindow : Window, IIslandView
+    internal sealed partial class IslandWindow : Window, IIslandView
     {
         // No transparent margin: the window is exactly the visible capsule, so it never blocks clicks around it
         // (browser tabs, title bars). It is only larger while morphing to/from the card or dashboard.
         private const double M = 0;
         private static readonly Size DashSize = new Size(372, 512);
+        // dashboard tabs
+        private static readonly string[] TabNames = { "Focus", "Today", "Calendar", "Progress", "Music", "Duet", "Tools", "Game", "Settings" };
+        private static readonly string[] TabIcons = { "\uE916", "\uE787", "\uEC92", "\uE9D2", "\uE8D6", "\uE8F2", "\uEC7A", "\uE7FC", "\uE713" };
+        public const int TabFocus = 0, TabToday = 1, TabCalendar = 2, TabProgress = 3, TabMusic = 4, TabDuet = 5, TabTools = 6, TabGame = 7, TabSettings = 8;
+        // Width of an icon-only tab: 38 while the open name has room. Nine tabs on the 324 wide strip make it narrower,
+        // so the open tab keeps TabOpenRoom for "Calendar", "Progress" or "Settings" (the Duet tab's wider strip gives 38 again).
+        private const double TabOpenRoom = 94;
+        private double TabCell { get { return Math.Min(38, Math.Floor((TabStripWidth - TabOpenRoom) / (TabNames.Length - 1))); } }
 
         public static readonly DependencyProperty RadiusProperty = DependencyProperty.Register("Radius", typeof(double), typeof(IslandWindow),
             new PropertyMetadata(15.0, (d, e) => ((IslandWindow)d).ApplyRadius()));
@@ -58,6 +67,11 @@ namespace ForestFocus.App
         private LeafMark _leaf;
         private ScaleTransform _sproutScale;
         private bool _peeked;             // edge-peek: tucked into a sliver at the top edge
+
+        // volume: scrolling on the small island changes the PC volume and shows a liquid level across the capsule
+        private Border _volFill;
+        private DispatcherTimer _volTimer;
+        private static readonly Color VolGreen = Color.FromRgb(0x2B, 0xFF, 0x7A);
         private DateTime _morphEndsUtc = DateTime.MinValue;
 
         // card
@@ -75,7 +89,10 @@ namespace ForestFocus.App
         private TextBlock _dashSubtitle;
         private string _dashSubtitleExtra;
         private Border _tabIndicator;
-        private TranslateTransform _tabX;
+        private Canvas _tabCanvas;
+        private TextBlock[] _tabLabels;
+        private System.Windows.Shapes.Ellipse[] _tabDots;   // the small gold "look here" dot on a tab's icon (see TabAttention)
+        private string[] _tabWhy;                           // why it shows (null = no dot)
         private Grid[] _panels;
         private RadioButton[] _tabButtons;
         private int _tab;
@@ -124,6 +141,7 @@ namespace ForestFocus.App
             BuildPill();
             BuildCard();
             BuildDash();
+            BuildShelfDrop();
             ShowView(_pillView);
             ApplyThemeBrushes();
 
@@ -142,7 +160,8 @@ namespace ForestFocus.App
         public DisplayInfo Display { get { return _display; } }
         public bool HiddenForFullscreen { get { return _hiddenForFullscreen && !_userOverrideVisible; } }
         public bool IsDashOpen { get { return _state.Mode == IslandMode.Dash; } }
-        public PxRect WindowPx { get { Native.RECT r; Native.GetWindowRect(_hwnd, out r); return new PxRect(r.Left, r.Top, r.Right, r.Bottom); } }
+        public PxRect WindowPx { get { Native.RECT r; Native.GetWindowRect(_hwnd, out r); int o = _c.Offscreen ? Controller.OffscreenShift : 0; return new PxRect(r.Left - o, r.Top, r.Right - o, r.Bottom); } }
+        public IntPtr Handle { get { return _hwnd; } }
 
         public void ShowBreak()
         {
@@ -157,8 +176,10 @@ namespace ForestFocus.App
             string enc = _c.Hub.BreakEncouragement;
             _cardEnc.Text = enc ?? "";
             _cardEnc.Visibility = string.IsNullOrEmpty(enc) ? Visibility.Collapsed : Visibility.Visible;
+            NoteCardParts();
             _cardSize = MeasureCard();
             _state.ShowBreak();
+            CardLineFor(0);
             ApplyMode(true);
             StartHalo();
         }
@@ -177,8 +198,10 @@ namespace ForestFocus.App
             _cardRing.Progress = 1;
             _cardTitle.Text = title;
             _cardSub.Text = sub;
+            NoteCardParts();
             _cardSize = MeasureCard();
             _state.ShowMessage(kind, DateTime.UtcNow.AddSeconds(seconds));
+            CardLineFor(seconds);
             StopHalo();
             ApplyMode(true);
             Bounce();
@@ -301,7 +324,7 @@ namespace ForestFocus.App
             if (_hwnd == IntPtr.Zero) return;
             IntPtr below = _mgr.ZOrderBelow(_display);
             uint flags = Native.SWP_NOACTIVATE | (below == IntPtr.Zero ? Native.SWP_NOZORDER : 0);
-            Native.SetWindowPos(_hwnd, below, r.L, r.T, r.W, r.H, flags);
+            Native.SetWindowPos(_hwnd, below, r.L + (_c.Offscreen ? Controller.OffscreenShift : 0), r.T, r.W, r.H, flags);
         }
 
         /// <summary>Keep this island just beneath HeyClicky in the always-on-top band so HeyClicky is never covered.</summary>
@@ -329,10 +352,12 @@ namespace ForestFocus.App
                 _hasShell = false;
                 ApplyMode(false);
             }
+            SyncPane();
         }
 
         public void CloseForExit()
         {
+            DisposeExtras();
             _allowClose = true;
             Close();
         }
@@ -473,14 +498,16 @@ namespace ForestFocus.App
         /// <summary>Compact island size: fixed PHYSICAL pixels (like HeyClicky), expressed in DIPs for this display.</summary>
         private Size PillSize()
         {
-            return new Size(CompactIsland.WidthDip(_display.Scale), CompactIsland.HeightDip(_display.Scale));
+            double w = CompactIsland.WidthDip(_display.Scale), h = CompactIsland.HeightDip(_display.Scale);
+            return new Size(w, h);
         }
+
 
         private Size SizeOf(IslandMode m)
         {
-            if (m == IslandMode.Pill) return PillSize();
+            if (m == IslandMode.Pill) return ShelfPillSize(PillShownSize());
             if (m == IslandMode.Card) return _cardSize;
-            return DashSize;
+            return DashNow();
         }
 
         private Grid ViewOf(IslandMode m) { return m == IslandMode.Pill ? _pillView : (m == IslandMode.Card ? _cardView : _dashView); }
@@ -506,6 +533,7 @@ namespace ForestFocus.App
         {
             if (_hwnd == IntPtr.Zero) return;
             IslandMode mode = _state.Mode;
+            if (mode == IslandMode.Dash) FitDash();
             Size target = SizeOf(mode);
             PxRect to = IslandLayout.ShellRect(_display, _anchor, target.Width, target.Height, Avoid);
             double s = _display.Scale;
@@ -528,10 +556,12 @@ namespace ForestFocus.App
             double radius = mode == IslandMode.Pill ? target.Height / 2 : (mode == IslandMode.Card ? 32 : 30);
             double themeOpacity = mode == IslandMode.Dash ? 1 : 0;
             UpdateTitle();
+            if (modeChanged) OnModeChanged(mode);
             int version = ++_morphVersion;
 
             bool same = _hasShell && to.L == _shellPx.L && to.T == _shellPx.T && to.R == _shellPx.R && to.B == _shellPx.B && !modeChanged;
             if (same) return;
+            bool liquidWasRunning = StopLiquid();
             _morphEndsUtc = DateTime.UtcNow;
 
             if (!animate || Reduced || !_hasShell || !IsVisible)
@@ -551,6 +581,13 @@ namespace ForestFocus.App
                 _shellPx = to;
                 _shellDip = target;
                 _hasShell = true;
+                Refresh();
+                return;
+            }
+
+            if (_c.Settings.LiquidMotion)
+            {
+                StartLiquid(liquidWasRunning, target, to, radius, themeOpacity, version, oldView, newView); // IslandWindow.Liquid.cs
                 Refresh();
                 return;
             }
@@ -625,10 +662,90 @@ namespace ForestFocus.App
             _leaf = new LeafMark { HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, RenderTransformOrigin = new Point(0.5, 0.5), IsHitTestVisible = false };
             _sproutScale = new ScaleTransform(1, 1);
             _leaf.RenderTransform = _sproutScale;
+            BuildPillExtras();
             _pillView.Children.Add(_leaf);
             _pillView.SizeChanged += (s, e) => { double d = Math.Max(4, e.NewSize.Height * 0.66); _leaf.Width = d; _leaf.Height = d; };
             System.Windows.Automation.AutomationProperties.SetName(_pillView, "Forest Focus");
             _clip.Children.Add(_pillView);
+        }
+
+        // ---------------------------------------------------------------- island extras: volume wheel, music
+        private ScaleTransform _lfScale;
+        private RotateTransform _lfSway;
+        private bool _swaying;
+
+        private void BuildPillExtras()
+        {
+            // volume: a liquid level across the whole capsule (behind the leaf)
+            _volFill = new Border { HorizontalAlignment = HorizontalAlignment.Left, Width = 0, Opacity = 0, IsHitTestVisible = false,
+                Background = new LinearGradientBrush(Color.FromArgb(0x10, 0x2B, 0xFF, 0x7A), Color.FromArgb(0x60, 0x2B, 0xFF, 0x7A), 0),
+                BorderBrush = new SolidColorBrush(VolGreen), BorderThickness = new Thickness(0, 0, 1.5, 0) };
+            _pillView.Children.Add(_volFill);
+            _volTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(1400) };
+            _volTimer.Tick += (s, e) => { _volTimer.Stop(); EndVolume(); };
+            _host.PreviewMouseDown += (s, e) =>
+            {
+                // middle click on the small island: play / pause whatever is playing
+                if (e.ChangedButton != MouseButton.Middle || _state.Mode != IslandMode.Pill || !_c.Settings.PillVolumeWheel) return;
+                e.Handled = true;
+                _c.Media.PlayPause();
+            };
+            _host.PreviewMouseWheel += (s, e) =>
+            {
+                if (_state.Mode != IslandMode.Pill || !_c.Settings.PillVolumeWheel) return;
+                e.Handled = true;
+                bool muted;
+                double level = _c.Volume.Nudge(e.Delta, out muted);
+                if (level >= 0) foreach (IslandWindow w in _mgr.Windows) w.ShowVolume(level, muted);
+            };
+            EnsureLeafFx();
+        }
+
+        // The sprout itself shows what is going on: it pops when the volume changes and sways gently while music
+        // plays. At rest it is exactly the plain Forest Focus leaf, with nothing animating.
+        private void EnsureLeafFx()
+        {
+            if (_lfScale != null) return;
+            _lfScale = new ScaleTransform(1, 1);
+            _lfSway = new RotateTransform(0);
+            var g = new TransformGroup();
+            g.Children.Add(_sproutScale);
+            g.Children.Add(_lfScale);
+            g.Children.Add(_lfSway);
+            _leaf.RenderTransform = g;
+            _leaf.SizeChanged += (s, e) => { _lfSway.CenterX = e.NewSize.Width / 2; _lfSway.CenterY = e.NewSize.Height * 0.92; };  // sway from the stem
+            _lfSway.CenterX = _leaf.ActualWidth / 2; _lfSway.CenterY = _leaf.ActualHeight * 0.92;
+        }
+
+        /// <summary>The PC volume was changed from an island: liquid level across the pill and the sprout pops.</summary>
+        public void ShowVolume(double level, bool muted)
+        {
+            if (_state.Mode != IslandMode.Pill || !IsVisible) return;
+            EnsureLeafFx();
+            muted = muted || level <= 0;
+            double full = _pillView.ActualWidth > 0 ? _pillView.ActualWidth : PillSize().Width;
+            var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
+            _volFill.BorderBrush = new SolidColorBrush(muted ? Color.FromArgb(0x90, 0xFF, 0xFF, 0xFF) : VolGreen);
+            _volFill.BeginAnimation(WidthProperty, new DoubleAnimation(full * level, TimeSpan.FromMilliseconds(220)) { EasingFunction = ease });
+            _volFill.BeginAnimation(OpacityProperty, new DoubleAnimation(1, TimeSpan.FromMilliseconds(150)));
+            var pop = new DoubleAnimation(1.22, 1, TimeSpan.FromMilliseconds(260)) { EasingFunction = ease };
+            _lfScale.BeginAnimation(ScaleTransform.ScaleXProperty, pop);
+            _lfScale.BeginAnimation(ScaleTransform.ScaleYProperty, pop);
+            _volTimer.Stop(); _volTimer.Start();
+        }
+
+        private void EndVolume()
+        {
+            _volFill.BeginAnimation(OpacityProperty, new DoubleAnimation(0, TimeSpan.FromMilliseconds(260)));
+        }
+
+        /// <summary>
+        /// While music plays the sprout sways with its loudness (optional; never while idle, in a game or with reduced
+        /// motion), and the music looks of the small island follow the song: IslandWindow.Pill.cs.
+        /// </summary>
+        private void UpdateSway()
+        {
+            UpdatePillMusic();
         }
 
         /// <summary>Small spring "grow" of the leaf on state changes only (skipped with reduced motion; never while idle).</summary>
@@ -702,7 +819,9 @@ namespace ForestFocus.App
                 _cardButtons.Children.Add(b);
             }
             sp.Children.Add(_cardButtons);
+            AddNoteButtons(sp);
             _cardView.Children.Add(sp);
+            AddCardLine();
             _clip.Children.Add(_cardView);
         }
 
@@ -756,38 +875,54 @@ namespace ForestFocus.App
             collapse.VerticalAlignment = VerticalAlignment.Center;
             Grid.SetColumn(collapse, 2);
             _dashHeader.Children.Add(collapse);
+            AddDashPins(collapse);
             g.Children.Add(_dashHeader);
 
             var tabsBorder = new Border { CornerRadius = new CornerRadius(14), Padding = new Thickness(3), Margin = new Thickness(0, 12, 0, 0), BorderThickness = new Thickness(1) };
             tabsBorder.SetResourceReference(Border.BackgroundProperty, "Surface");
             tabsBorder.SetResourceReference(Border.BorderBrushProperty, "Hairline");
             Grid.SetRow(tabsBorder, 1);
-            var tabs = new Grid();
-            string[] names = { "Focus", "Today", "Progress", "Settings" };
-            for (int i = 0; i < names.Length; i++) tabs.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            _tabX = new TranslateTransform();
-            _tabIndicator = new Border { CornerRadius = new CornerRadius(11), RenderTransform = _tabX, BorderThickness = new Thickness(1) };
+            _tabCanvas = new Canvas { Width = TabStripWidth, Height = 30, ClipToBounds = true, HorizontalAlignment = HorizontalAlignment.Left };
+            _tabIndicator = new Border { CornerRadius = new CornerRadius(11), BorderThickness = new Thickness(1), Height = 30 };
             _tabIndicator.SetResourceReference(Border.BackgroundProperty, "SurfaceHover");
             _tabIndicator.SetResourceReference(Border.BorderBrushProperty, "Hairline");
-            tabs.Children.Add(_tabIndicator);
-            _tabButtons = new RadioButton[names.Length];
+            _tabCanvas.Children.Add(_tabIndicator);
+            _tabButtons = new RadioButton[TabNames.Length];
+            _tabLabels = new TextBlock[TabNames.Length];
+            _tabDots = new System.Windows.Shapes.Ellipse[TabNames.Length];
+            _tabWhy = new string[TabNames.Length];
             string group = "tabs" + Guid.NewGuid().ToString("N");
-            for (int i = 0; i < names.Length; i++)
+            for (int i = 0; i < TabNames.Length; i++)
             {
                 int idx = i;
-                var rb = new RadioButton { Content = names[i], GroupName = group, IsChecked = i == 0 };
+                var tabContent = new StackPanel { Orientation = Orientation.Horizontal };
+                var icon = new TextBlock { Text = TabIcons[i], FontSize = 14, FontWeight = FontWeights.Normal, VerticalAlignment = VerticalAlignment.Center };
+                icon.SetResourceReference(TextBlock.FontFamilyProperty, "IconFont");
+                var label = new TextBlock { Text = TabNames[i], Margin = new Thickness(7, 0, 0, 1), VerticalAlignment = VerticalAlignment.Center,
+                    Visibility = i == 0 ? Visibility.Visible : Visibility.Collapsed };
+                var dot = new System.Windows.Shapes.Ellipse { Width = 5, Height = 5, HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0, -1, -5, 0), IsHitTestVisible = false, Visibility = Visibility.Collapsed };
+                dot.SetResourceReference(System.Windows.Shapes.Shape.FillProperty, "Gold");
+                var iconBox = new Grid { VerticalAlignment = VerticalAlignment.Center };
+                iconBox.Children.Add(icon);
+                iconBox.Children.Add(dot);
+                _tabDots[i] = dot;
+                tabContent.Children.Add(iconBox);
+                tabContent.Children.Add(label);
+                var rb = new RadioButton { Content = tabContent, GroupName = group, IsChecked = i == 0, Height = 30, ClipToBounds = true, ToolTip = TabNames[i] };
                 rb.SetResourceReference(StyleProperty, "Tab");
+                System.Windows.Automation.AutomationProperties.SetName(rb, TabNames[i]);
                 rb.Checked += (s, e) => SelectTab(idx);
-                Grid.SetColumn(rb, i);
-                tabs.Children.Add(rb);
+                _tabCanvas.Children.Add(rb);
                 _tabButtons[i] = rb;
+                _tabLabels[i] = label;
             }
-            tabsBorder.Child = tabs;
+            LayoutTabs(0, false);
+            tabsBorder.Child = _tabCanvas;
             g.Children.Add(tabsBorder);
 
             var content = new Grid { Margin = new Thickness(0, 16, 0, 0) };
             Grid.SetRow(content, 2);
-            _panels = new[] { BuildFocusPanel(), BuildTodayPanel(), BuildProgressPanel(), BuildSettingsPanel() };
+            _panels = new[] { BuildFocusPanel(), BuildTodayPanel(), BuildCalendarTab(), BuildProgressPanel(), BuildMusicPanel(), BuildDuetPanel(), BuildToolsPanel(), BuildGameTab(), BuildSettingsPanel() };
             for (int i = 0; i < _panels.Length; i++)
             {
                 _panels[i].Visibility = i == 0 ? Visibility.Visible : Visibility.Collapsed;
@@ -803,27 +938,98 @@ namespace ForestFocus.App
             if (_panels == null || idx == _tab) return;
             Grid oldP = _panels[_tab], newP = _panels[idx];
             int dir = idx > _tab ? 1 : -1;
+            int was = _tab;
             _tab = idx;
             _lastSlowRefreshUtc = DateTime.MinValue;
-            if (idx == 3) FillSettings(); // always show the current shared settings (another display may have changed them)
-            double colW = (DashSize.Width - 40 - 8) / 4.0;
+            if (idx == TabSettings) FillSettings(); // always show the current shared settings (another display may have changed them)
+            LayoutTabs(idx, !Reduced);
+            OnTabChanged(was, idx);
             Refresh();
             if (Reduced)
             {
-                _tabX.BeginAnimation(TranslateTransform.XProperty, null);
-                _tabX.X = colW * idx;
                 oldP.Visibility = Visibility.Collapsed;
                 newP.Visibility = Visibility.Visible;
                 newP.Opacity = 1;
                 return;
             }
-            _tabX.BeginAnimation(TranslateTransform.XProperty, new DoubleAnimation(colW * idx, TimeSpan.FromMilliseconds(380)) { EasingFunction = new SpringEase() });
             oldP.Visibility = Visibility.Collapsed;
             newP.Visibility = Visibility.Visible;
             newP.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(220)));
             var tt = new TranslateTransform(14 * dir, 0);
             newP.RenderTransform = tt;
             tt.BeginAnimation(TranslateTransform.XProperty, new DoubleAnimation(0, TimeSpan.FromMilliseconds(300)) { EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut } });
+        }
+
+        /// <summary>Opens the dashboard on a given tab (used by the tray, second launches and tests).</summary>
+        public void ShowTab(int idx)
+        {
+            if (idx < 0 || idx >= TabNames.Length) return;
+            OpenDash();
+            if (_tabButtons != null && _tabButtons[idx].IsChecked != true) _tabButtons[idx].IsChecked = true;
+        }
+
+        /// <summary>
+        /// The tab strip: eight tabs do not fit as words, so every tab is an icon and the selected one opens up to show
+        /// its name. All slots slide together on the same spring as the highlight.
+        /// </summary>
+        private void LayoutTabs(int selected, bool animate)
+        {
+            _laidStrip = TabStripWidth;
+            double wide = _laidStrip - TabCell * (TabNames.Length - 1);
+            double x = 0;
+            for (int i = 0; i < _tabButtons.Length; i++)
+            {
+                double w = i == selected ? wide : TabCell;
+                SetTabSlot(_tabButtons[i], x, w, animate);
+                if (i == selected) SetTabSlot(_tabIndicator, x, w, animate);
+                TextBlock label = _tabLabels[i];
+                label.BeginAnimation(OpacityProperty, null);
+                if (i == selected)
+                {
+                    label.Visibility = Visibility.Visible;
+                    if (animate) label.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(220)) { BeginTime = TimeSpan.FromMilliseconds(90) });
+                    else label.Opacity = 1;
+                }
+                else label.Visibility = Visibility.Collapsed;
+                if (_tabDots != null) _tabDots[i].Visibility = _tabWhy[i] != null && i != selected ? Visibility.Visible : Visibility.Collapsed;
+                x += w;
+            }
+        }
+
+        /// <summary>
+        /// Shows or hides the small gold dot on a tab's icon: something there wants a look (a calendar to connect
+        /// again). <paramref name="why"/> is added to the tab's tooltip, so the dot is never colour alone. It is not
+        /// drawn while that tab is open. Cheap to call again with the same values.
+        /// </summary>
+        private void TabAttention(int idx, bool on, string why)
+        {
+            if (_tabDots == null || idx < 0 || idx >= _tabDots.Length) return;
+            string w = on ? (why ?? "") : null;
+            if (_tabWhy[idx] == w) return;
+            _tabWhy[idx] = w;
+            _tabDots[idx].Visibility = w != null && idx != _tab ? Visibility.Visible : Visibility.Collapsed;
+            _tabButtons[idx].ToolTip = w != null && w.Length > 0 ? TabNames[idx] + " · " + w : TabNames[idx];
+        }
+
+        private static void SetTabSlot(FrameworkElement el, double left, double width, bool animate)
+        {
+            if (!animate)
+            {
+                el.BeginAnimation(Canvas.LeftProperty, null);
+                el.BeginAnimation(WidthProperty, null);
+                Canvas.SetLeft(el, left);
+                el.Width = width;
+                return;
+            }
+            // start from where the slot is right now (it may still be moving), then let the animation hold the new place
+            double fromLeft = Canvas.GetLeft(el), fromWidth = el.Width;
+            if (double.IsNaN(fromLeft)) fromLeft = left;
+            if (double.IsNaN(fromWidth)) fromWidth = width;
+            Canvas.SetLeft(el, left);
+            el.Width = width;
+            TimeSpan d = TimeSpan.FromMilliseconds(380);
+            el.BeginAnimation(Canvas.LeftProperty, new DoubleAnimation(fromLeft, left, d) { EasingFunction = new SpringEase(), FillBehavior = FillBehavior.Stop });
+            el.BeginAnimation(WidthProperty, new DoubleAnimation(fromWidth, width, d) { EasingFunction = new SpringEase(), FillBehavior = FillBehavior.Stop });
         }
 
         private Grid BuildFocusPanel()
@@ -874,6 +1080,7 @@ namespace ForestFocus.App
             _focusToday.Margin = new Thickness(0, 14, 0, 0);
             sp.Children.Add(_focusToday);
             p.Children.Add(sp);
+            AddTimeCorner(p, sp);
             return p;
         }
 
@@ -926,6 +1133,72 @@ namespace ForestFocus.App
             return p;
         }
 
+        // ---------------------------------------------------------------- typing
+        // The dashboard never takes the keyboard by itself. It does only when you click into one of its text boxes
+        // (a music link, your notes, the player key); a click anywhere else hands the keyboard back as usual.
+
+        [System.Runtime.InteropServices.DllImport("user32.dll")] private static extern bool SetForegroundWindow(IntPtr h);
+
+        private void TakeKeyboard(Control target)
+        {
+            if (_hwnd == IntPtr.Zero) return;
+            if (Native.GetForegroundWindowSafe() != _hwnd) { SetForegroundWindow(_hwnd); Activate(); }
+            Dispatcher.BeginInvoke(new Action(() => { target.Focus(); Keyboard.Focus(target); }), DispatcherPriority.Input);
+        }
+
+        /// <summary>True while you are typing in the dashboard or using the Duet page: it must not fold away under you.</summary>
+        private bool InputEngaged
+        {
+            get
+            {
+                if (_state.Mode != IslandMode.Dash) return false;
+                if (HeldOpen) return true;
+                var f = Keyboard.FocusedElement as DependencyObject;
+                if (f != null && (f is TextBoxBase || f is PasswordBox) && IsWithin(f, _dashView)) return true;
+                return PaneEngaged;
+            }
+        }
+
+        /// <summary>A rounded text field in the dashboard's card style, with a hint shown while it is empty.</summary>
+        private Border Field(out TextBox box, string hint, string name)
+        {
+            var b = new Border { CornerRadius = new CornerRadius(14), BorderThickness = new Thickness(1), Padding = new Thickness(12, 2, 8, 2) };
+            b.SetResourceReference(Border.BackgroundProperty, "Surface");
+            b.SetResourceReference(Border.BorderBrushProperty, "Hairline");
+            var g = new Grid();
+            var t = new TextBox { Background = Brushes.Transparent, BorderThickness = new Thickness(0), FontSize = 13, VerticalAlignment = VerticalAlignment.Center,
+                Padding = new Thickness(0, 5, 0, 5), MaxLength = 600, ContextMenu = null };
+            t.SetResourceReference(TextBox.ForegroundProperty, "Cream");
+            t.SetResourceReference(TextBox.CaretBrushProperty, "Sage");
+            t.SetResourceReference(TextBox.FontFamilyProperty, "UiFont");
+            t.SetResourceReference(TextBox.SelectionBrushProperty, "Sage");
+            t.PreviewMouseLeftButtonDown += (s, e) => TakeKeyboard(t);
+            TextBlock h = Text(hint, 13, "Muted", FontWeights.Normal, null);
+            h.IsHitTestVisible = false;
+            h.VerticalAlignment = VerticalAlignment.Center;
+            h.Margin = new Thickness(2, 0, 0, 0);
+            h.TextTrimming = TextTrimming.CharacterEllipsis;
+            t.TextChanged += (s, e) => { h.Visibility = t.Text.Length == 0 ? Visibility.Visible : Visibility.Collapsed; };
+            System.Windows.Automation.AutomationProperties.SetName(t, name);
+            g.Children.Add(h);
+            g.Children.Add(t);
+            b.Child = g;
+            box = t;
+            return b;
+        }
+
+        /// <summary>Puts text on the clipboard without waiting for other clipboard watchers.</summary>
+        private static bool CopyText(string text)
+        {
+            if (string.IsNullOrEmpty(text)) return false;
+            for (int i = 0; i < 3; i++)
+            {
+                try { Clipboard.SetDataObject(text, false); return true; }
+                catch (Exception) { System.Threading.Thread.Sleep(15); }
+            }
+            return false;
+        }
+
         // ---------------------------------------------------------------- settings
 
         private Grid BuildSettingsPanel()
@@ -958,9 +1231,7 @@ namespace ForestFocus.App
                     d => { st.DailyGoalMinutes = Math.Max(0, Math.Min(16 * 60, st.DailyGoalMinutes + d * 30)); })));
 
             Section(sp, "THIS DISPLAY");
-            bool hasHc = _mgr.HeyClickyOn(_display);
-            TextBlock where = Text(_display.Name.Replace(@"\\.\", "") + "  \u00B7  " + _display.Bounds.W + "\u00D7" + _display.Bounds.H + " @ " + Math.Round(_display.Scale * 100) + "%"
-                + (hasHc ? "  \u00B7  HeyClicky here" : ""), 11.5, "Muted", FontWeights.Normal, null);
+            TextBlock where = Text(_display.Name.Replace(@"\\.\", "") + "  \u00B7  " + _display.Bounds.W + "\u00D7" + _display.Bounds.H + " @ " + Math.Round(_display.Scale * 100) + "%", 11.5, "Muted", FontWeights.Normal, null);
             where.TextWrapping = TextWrapping.Wrap;
             sp.Children.Add(where);
             var placeRow = new WrapPanel { Margin = new Thickness(0, 8, 0, 0) };
@@ -972,14 +1243,13 @@ namespace ForestFocus.App
                 b.FontSize = 12;
                 placeRow.Children.Add(b);
             };
-            addPlace("Snap beside HeyClicky", () => PlaceBesideHeyClicky());
             addPlace("Center on this monitor", CenterOnMonitor);
             addPlace("Restore saved position", () => GoHome());
             addPlace("Save current position as home", SaveCurrentAsHome);
             addPlace("Reset positions on all monitors", () => _mgr.ResetAllPositions());
             sp.Children.Add(placeRow);
             DisplayPlacement hp = Placement();
-            TextBlock homeInfo = Text(hp != null && hp.HasHome ? "Home: your saved position on this display." : "Home: beside HeyClicky (or top centre when it isn't here).", 11, "Muted", FontWeights.Normal, null);
+            TextBlock homeInfo = Text(hp != null && hp.HasHome ? "Home: your saved position on this display." : "Home: top centre of this display.", 11, "Muted", FontWeights.Normal, null);
             homeInfo.TextWrapping = TextWrapping.Wrap;
             sp.Children.Add(homeInfo);
             TextBlock dragHint = Text("Drag the island to move it. Right-click the small island to send it home.", 11, "Muted", FontWeights.Normal, null);
@@ -1019,12 +1289,22 @@ namespace ForestFocus.App
             sp.Children.Add(Row("Session sounds", "Soft start and closing tones", Switch(st.SessionSounds, v => st.SessionSounds = v)));
             sp.Children.Add(Row("Kind messages", "Occasional encouragement", Switch(st.Encouragement, v => st.Encouragement = v)));
 
+            Section(sp, "MUSIC");
+            sp.Children.Add(Row("Light around the screen", "Glows in the album's colours and moves with the beat", Switch(st.EdgeGlow, v => st.EdgeGlow = v)));
+            sp.Children.Add(Label("Light strength"));
+            sp.Children.Add(Chips(new[] { "Soft", "Normal", "Bright" }, new[] { "1", "2", "3" }, st.EdgeGlowStrength.ToString(CultureInfo.InvariantCulture),
+                v => { st.EdgeGlowStrength = int.Parse(v, CultureInfo.InvariantCulture); _c.SaveSettings(); }));
+            sp.Children.Add(Row("Lyrics on the desktop", "The line being sung, in a small capsule above the taskbar", Switch(st.DesktopLyrics, v => st.DesktopLyrics = v)));
+            sp.Children.Add(Row("Look up lyrics online", "Sends only the song's title and artist to lrclib.net", Switch(st.LyricsOnline, v => st.LyricsOnline = v)));
+            sp.Children.Add(Row("Sprout sways to music", "The small island's leaf moves while something plays", Switch(st.SproutDances, v => st.SproutDances = v)));
+            AddPillMusicChoice(sp);
+            sp.Children.Add(Row("Scroll the island for volume", "Mouse wheel on the small island; middle-click plays or pauses", Switch(st.PillVolumeWheel, v => st.PillVolumeWheel = v)));
+
             Section(sp, "LOOK & FEEL");
-            sp.Children.Add(Label("Dashboard theme"));
-            sp.Children.Add(Chips(new[] { "Forest", "Meadow (light)" }, new[] { "Forest", "Meadow" }, st.Theme, v => { st.Theme = v; _c.SaveSettings(); _mgr.ApplyThemeAll(); }));
-            sp.Children.Add(Row("Subtle transparency", "Dashboard only", Switch(st.Glass, v => { st.Glass = v; _c.SaveSettings(); _mgr.ApplyThemeAll(); })));
+            AddLookSettings(sp);
             sp.Children.Add(Label("Reduced motion"));
             sp.Children.Add(Chips(new[] { "Follow Windows", "On", "Off" }, new[] { "System", "On", "Off" }, st.ReducedMotion, v => { st.ReducedMotion = v; _c.SaveSettings(); }));
+            sp.Children.Add(Row("Liquid open and close", "The island pours open and folds back up like a drop of water", Switch(st.LiquidMotion, v => st.LiquidMotion = v)));
             sp.Children.Add(Row("Progress hint", "A faint ring around the leaf", Switch(st.ProgressHint, v => st.ProgressHint = v)));
             sp.Children.Add(Row("Edge peek", "Tuck the small island into the top edge until you point at it", Switch(st.EdgePeek, v => st.EdgePeek = v)));
             sp.Children.Add(Row("Auto-collapse", "Fold back up after " + st.AutoCollapseSeconds + " s away", Switch(st.AutoCollapse, v => st.AutoCollapse = v)));
@@ -1038,6 +1318,19 @@ namespace ForestFocus.App
             sp.Children.Add(Row("Quiet during fullscreen", "Hide that display's island + wait during games/videos", Switch(st.QuietInFullscreen, v => st.QuietInFullscreen = v)));
             sp.Children.Add(Row("Start a session on launch", null, Switch(st.StartSessionOnLaunch, v => st.StartSessionOnLaunch = v)));
             sp.Children.Add(Row("Launch at Windows sign-in", "Off by default", Switch(st.LaunchAtStartup, v => _c.SetLaunchAtStartup(v))));
+
+            AddCalendarSettings(sp);
+            AddBatterySettings(sp);
+            AddRulesSettings(sp);
+            AddTimeSettings(sp);
+            AddSoundSettings(sp);
+            AddClipSettings(sp);
+            AddPcSettings(sp);
+            AddKeysSettings(sp);
+            AddPillSettings(sp);
+            AddDownloadsSettings(sp);
+            AddComfortsSettings(sp);
+            AddGrabSettings(sp);
 
             Section(sp, "DATA");
             var btns = new WrapPanel { Margin = new Thickness(0, 2, 0, 0) };
@@ -1055,7 +1348,8 @@ namespace ForestFocus.App
             btns.Children.Add(restore);
             btns.Children.Add(folder);
             sp.Children.Add(btns);
-            TextBlock foot = Text("Everything stays on this PC. No accounts, no tracking. v1.1", 11, "Muted", FontWeights.Normal, null);
+            AddQuitRow(sp);
+            TextBlock foot = Text("Your study time and notes stay on this PC. Music, lyrics and Claude go online only when you use them. v2.0", 11, "Muted", FontWeights.Normal, null);
             foot.TextWrapping = TextWrapping.Wrap;
             foot.Margin = new Thickness(0, 6, 0, 0);
             sp.Children.Add(foot);
@@ -1100,6 +1394,9 @@ namespace ForestFocus.App
             g.Children.Add(sp);
             var fe = control as FrameworkElement;
             if (fe != null) { fe.VerticalAlignment = VerticalAlignment.Center; fe.Margin = new Thickness(10, 0, 0, 0); }
+            // a switch is announced (to screen readers and the automated checks) by the row's title
+            if (control is ToggleButton && string.IsNullOrEmpty(System.Windows.Automation.AutomationProperties.GetName(control)))
+                System.Windows.Automation.AutomationProperties.SetName(control, title);
             Grid.SetColumn(control, 1);
             g.Children.Add(control);
             return g;
@@ -1176,6 +1473,8 @@ namespace ForestFocus.App
                 _chart.TrackBrush = (Brush)r["Track"];
                 _chart.InvalidateVisual();
             }
+            ApplyExtraTheme();
+            LooksChanged();
         }
 
         // =====================================================================================
@@ -1189,12 +1488,14 @@ namespace ForestFocus.App
             if (_state.Mode == IslandMode.Dash) return;
             _dashSubtitleExtra = null;
             var rnd = new Random();
-            if (_c.Settings.Encouragement && rnd.Next(3) == 0) _dashSubtitleExtra = IslandHub.Encouragements[rnd.Next(IslandHub.Encouragements.Length)];
+            // (not in a test run: its pictures are compared pixel by pixel and must not differ by chance)
+            if (_c.Settings.Encouragement && !TestArgs.Active && rnd.Next(3) == 0) _dashSubtitleExtra = IslandHub.Encouragements[rnd.Next(IslandHub.Encouragements.Length)];
             if (_state.OpenDash()) ApplyMode(true);
         }
 
         public void Collapse()
         {
+            PinOnFold(FoldWhy.Owner);
             if (_state.Collapse()) ApplyMode(true);
             if (_hiddenForFullscreen && _userOverrideVisible) { _userOverrideVisible = false; _hiddenForFullscreen = false; SetHiddenForFullscreen(true); }
         }
@@ -1206,6 +1507,7 @@ namespace ForestFocus.App
 
         private void OnShellClick()
         {
+            if (NoteCardClicked()) return;
             if (_state.Mode == IslandMode.Pill) OpenDash();
             else if (_state.Mode == IslandMode.Card && !_state.CardIsBreak) { if (_state.EndCard()) ApplyMode(true); }
         }
@@ -1216,7 +1518,7 @@ namespace ForestFocus.App
         {
             while (d != null && d != stopAt)
             {
-                if (d is ButtonBase || d is Slider || d is Thumb || d is ScrollBar || d is TextBox) return true;
+                if (d is ButtonBase || d is Slider || d is Thumb || d is ScrollBar || d is TextBox || d is PasswordBox) return true;
                 d = (d is Visual || d is System.Windows.Media.Media3D.Visual3D) ? VisualTreeHelper.GetParent(d) : LogicalTreeHelper.GetParent(d);
             }
             return false;
@@ -1271,7 +1573,7 @@ namespace ForestFocus.App
             e.Handled = true;
             if (dragged)
             {
-                Size ps = PillSize();
+                Size ps = PillShownSize();
                 _anchor = IslandLayout.ClampAnchor(_display, _anchor, ps.Width, ps.Height);
                 _customPlacement = true;
                 SavePlacement(true);
@@ -1289,7 +1591,7 @@ namespace ForestFocus.App
             {
                 TimerEngine e = _c.Engine;
                 if (Reduced || !IsVisible || !e.IsRunning || e.Phase != Phase.Break) return false;
-                return _state.Mode == IslandMode.Card || (_state.Mode == IslandMode.Dash && _tab == 0);
+                return _state.Mode == IslandMode.Card || (_state.Mode == IslandMode.Dash && _tab == TabFocus);
             }
         }
 
@@ -1297,7 +1599,7 @@ namespace ForestFocus.App
         {
             DateTime now = DateTime.UtcNow;
             bool wasBreakCard = _state.Mode == IslandMode.Card && _state.CardIsBreak;
-            if (_state.Tick(now, _c.Engine.Phase == Phase.Break, IsMouseOver || _mouseDown, _c.Settings.AutoCollapse, _c.Settings.AutoCollapseSeconds, _mouseLeftUtc))
+            if (_state.Tick(now, _c.Engine.Phase == Phase.Break, IsMouseOver || _mouseDown || InputEngaged, _c.Settings.AutoCollapse && MayFold(FoldWhy.AutoCollapse), _c.Settings.AutoCollapseSeconds, _mouseLeftUtc))
             {
                 if (wasBreakCard) StopHalo();
                 ApplyMode(true);
@@ -1317,6 +1619,8 @@ namespace ForestFocus.App
             }
             else if (!_c.Settings.EdgePeek && _peeked) { _peeked = false; ApplyMode(true); }
             EnforceTightBounds(now);
+            TickExtras(now);
+            TickComforts();
             Refresh();
         }
 
@@ -1339,10 +1643,11 @@ namespace ForestFocus.App
             // paused or idle, gold while an eye break is waiting for a fullscreen app to close.
             double opacity = !e.InSession ? 0.62 : (e.IsPaused ? 0.42 : 1.0);
             if (Math.Abs(_leaf.Opacity - opacity) > 0.001) _leaf.Opacity = opacity;
-            Brush leaf = (Brush)FindResource(e.BreakPending ? "Gold" : "PillText");
+            Brush leaf = (Brush)FindResource(e.BreakPending || _c.Time.Waiting ? "Gold" : "PillText");
             bool repaint = !ReferenceEquals(_leaf.Leaf, leaf);
             _leaf.Leaf = leaf;
             double hint = _c.Settings.ProgressHint && e.InSession ? (e.Phase == Phase.Work ? Math.Round(e.Progress() * 60) / 60 : 1) : -1;
+            hint = TimeRing(hint);
             if (Math.Abs(_leaf.Progress - hint) > 0.0001) { _leaf.Progress = hint; repaint = true; }
             if (repaint) _leaf.InvalidateVisual();
             string tip = !e.InSession ? "Forest Focus \u00B7 click to start, right-click to return home"
@@ -1468,8 +1773,9 @@ namespace ForestFocus.App
             if (_dashSubtitleExtra != null && !(e.InSession && e.Phase == Phase.Break)) sub = _dashSubtitleExtra;
             _dashSubtitle.Text = sub;
 
-            if (_tab == 0)
+            if (_tab == TabFocus)
             {
+                RefreshTime();
                 // Pomodoro-style: the ring empties as the next eye break approaches; the big number is the countdown,
                 // the line below is how long you've studied this session.
                 string studied = "studied " + Fmt.Stopwatch(e.StudyTime());
@@ -1518,10 +1824,11 @@ namespace ForestFocus.App
             DateTime nowUtc = DateTime.UtcNow;
             if ((nowUtc - _lastSlowRefreshUtc).TotalMilliseconds < 900) return;
             _lastSlowRefreshUtc = nowUtc;
+            if (_tab == TabMusic || _tab == TabDuet || _tab == TabTools || _tab == TabGame) { RefreshExtraTab(); return; }
             double pending = _c.Pending();
             double session = e.StudyTime().TotalSeconds;
 
-            if (_tab == 1)
+            if (_tab == TabToday)
             {
                 _todayBig.Text = Fmt.Human(today);
                 int goal = _c.Settings.DailyGoalMinutes;
@@ -1545,7 +1852,7 @@ namespace ForestFocus.App
                                 : today >= 60 ? "You've made time for yourself today."
                                 : "No pressure. Begin whenever it feels right \U0001F331";
             }
-            else if (_tab == 2)
+            else if (_tab == TabProgress)
             {
                 _pWeek.Text = Fmt.Human(_c.Stats.WeekStudy(pending));
                 _pMonth.Text = Fmt.Human(_c.Stats.MonthStudy(pending));

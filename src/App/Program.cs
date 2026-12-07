@@ -13,8 +13,8 @@ using System.Windows.Media.Animation;
 [assembly: AssemblyTitle("Forest Focus")]
 [assembly: AssemblyProduct("Forest Focus")]
 [assembly: AssemblyDescription("A cozy 20-20-20 eye-care timer and study stopwatch")]
-[assembly: AssemblyVersion("1.0.0.0")]
-[assembly: AssemblyFileVersion("1.0.0.0")]
+[assembly: AssemblyVersion("2.0.0.0")]
+[assembly: AssemblyFileVersion("2.0.0.0")]
 
 namespace ForestFocus.App
 {
@@ -25,18 +25,36 @@ namespace ForestFocus.App
         {
             // Test-only switches (used by the automated UI checks; normal launches never pass them):
             //   --data-dir=PATH  --work-seconds=N  --break-seconds=N  --autostart
+            //   --spotify-ws=HOST:PORT   talk to a stand-in for Spotify's player instead of starting the real one
+            //   --tab=N                  open the dashboard on tab N (0-8)
+            //   --snapshot=DIR           keep every window off the screen, save a picture of each tab into DIR, exit
+            string snapshot = Arg(args, "--snapshot=");
             string dataDir = Arg(args, "--data-dir=");
+            if (snapshot != null && dataDir == null) dataDir = Path.Combine(snapshot, "data"); // never the real settings
             _logDir = dataDir;
-            string suffix = dataDir == null ? "" : "." + (dataDir.ToLowerInvariant().GetHashCode() & 0x7fffffff);
+            if (snapshot != null)
+            {
+                // an off-screen picture run is never urgent: it must not take frames from a game in front
+                try { using (var me = System.Diagnostics.Process.GetCurrentProcess()) me.PriorityClass = System.Diagnostics.ProcessPriorityClass.BelowNormal; }
+                catch (Exception) { }
+            }
+            TestArgs.Init(args, dataDir != null); // extra --name=value switches for test runs; ignored in a normal launch
+            string suffix = ForestFocus.Core.CommandLine.Suffix(dataDir); // "" for the real app; a test run's names always differ
             bool created;
             using (var mutex = new Mutex(true, @"Local\ForestFocus.SingleInstance.v1" + suffix, out created))
             using (var showSignal = new EventWaitHandle(false, EventResetMode.AutoReset, @"Local\ForestFocus.Show.v1" + suffix))
             using (var exitSignal = new EventWaitHandle(false, EventResetMode.AutoReset, @"Local\ForestFocus.Exit.v1" + suffix))
+            using (var commandSignal = new EventWaitHandle(false, EventResetMode.AutoReset, ForestFocus.Core.CommandLine.EventName(suffix)))
             {
                 if (!created)
                 {
                     // Already running: open its dashboard (or ask it to exit gracefully with --exit), then quit quietly.
-                    if (args.Contains("--exit")) exitSignal.Set(); else showSignal.Set();
+                    // A command (--timer=25 "Report", --focus=..., --remind=..., --tab=N, --mute-mic=...) is handed over
+                    // as one small file; a command switch that does not parse does nothing at all.
+                    ForestFocus.Core.StartStep step = ForestFocus.Core.CommandLine.SecondStart(args);
+                    if (step == ForestFocus.Core.StartStep.SignalExit) exitSignal.Set();
+                    else if (step == ForestFocus.Core.StartStep.SendCommand) Remote.Hand(dataDir, suffix, args, commandSignal);
+                    else if (step == ForestFocus.Core.StartStep.SignalShow) showSignal.Set();
                     return 0;
                 }
                 if (args.Contains("--exit")) return 0; // nothing running
@@ -62,15 +80,29 @@ namespace ForestFocus.App
                 };
                 app.SessionEnding += (s, e) => { if (c != null) c.EmergencySave(); };
 
-                c = new Controller(dataDir, Seconds(Arg(args, "--work-seconds=")), Seconds(Arg(args, "--break-seconds=")));
+                c = new Controller(dataDir, Seconds(Arg(args, "--work-seconds=")), Seconds(Arg(args, "--break-seconds=")), Arg(args, "--spotify-ws="));
+                c.Offscreen = snapshot != null;
+                if (snapshot != null) { AudioMixer.Trace = new System.Collections.Generic.List<string>(); }
                 RegisteredWaitHandle wait = ThreadPool.RegisterWaitForSingleObject(showSignal, (st, timedOut) =>
                     app.Dispatcher.BeginInvoke(new Action(() => { if (c.Manager != null) { IslandWindow w = c.Manager.Nearest(); if (w != null) w.OpenDash(); } })), null, -1, false);
                 RegisteredWaitHandle waitExit = ThreadPool.RegisterWaitForSingleObject(exitSignal, (st, timedOut) =>
                     app.Dispatcher.BeginInvoke(new Action(() => c.Exit())), null, -1, true);
+                RegisteredWaitHandle waitCommand = ThreadPool.RegisterWaitForSingleObject(commandSignal, (st, timedOut) =>
+                    app.Dispatcher.BeginInvoke(new Action(Remote.Receive)), null, -1, false);
                 c.Run(args.Contains("--startup"), args.Contains("--autostart"));
+                ComebackWatch.Start(c, args.Contains("--restarted"));
+                if (snapshot != null) Snapshots.Run(c, snapshot, Arg(args, "--scenes="));
+                else
+                {
+                    double tab = Seconds(Arg(args, "--tab=")) ?? -1;
+                    if (Arg(args, "--tab=") == "0") tab = 0;
+                    if (tab >= 0) app.Dispatcher.BeginInvoke(new Action(() => { IslandWindow w = c.Manager.Nearest(); if (w != null) w.ShowTab((int)tab); }));
+                }
+                Remote.Start(c, args, suffix); // this start's own command, and any left in the commands folder
                 app.Run();
                 wait.Unregister(null);
                 waitExit.Unregister(null);
+                waitCommand.Unregister(null);
                 GC.KeepAlive(mutex);
             }
             return 0;

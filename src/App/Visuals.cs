@@ -3,6 +3,7 @@ using System.Globalization;
 using System.Windows;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
+using ForestFocus.Core;
 
 namespace ForestFocus.App
 {
@@ -10,31 +11,32 @@ namespace ForestFocus.App
     {
         public static Color C(string hex) { return (Color)ColorConverter.ConvertFromString(hex); }
 
-        public static void Apply(ResourceDictionary r, string theme, bool glass)
+        /// <summary>Paints every brush of the app from the chosen style (settings.Theme, .Accent, .Glass).</summary>
+        public static void Apply(ResourceDictionary r, AppSettings settings)
         {
-            bool light = theme == "Meadow";
-            byte a = glass ? (byte)0xF4 : (byte)0xFF;
-            // Dashboard: grows out of the black island, deepening into forest green.
-            Color top = light ? C("#F8FBF1") : C("#070A08");
-            Color bottom = light ? C("#EAF2DF") : C("#16301F");
+            StylePalette p = Looks.PaletteOf(settings.Theme, settings.Accent);
+            byte a = settings.Glass ? (byte)0xF4 : (byte)0xFF;
+            // Dashboard: grows out of the black island, deepening into the style's colour.
+            Color top = C(p.ShellTop);
+            Color bottom = C(p.ShellBottom);
             top.A = a; bottom.A = a;
             var shell = new LinearGradientBrush(top, bottom, 90);
             shell.Freeze();
             r["ShellBrush"] = shell;
 
-            Set(r, "Surface", light ? "#E1EBD5" : "#203D31");
-            Set(r, "SurfaceHover", light ? "#D3E3C4" : "#2A4D3E");
-            Set(r, "Sage", light ? "#5E9A63" : "#A7D39F");
-            Set(r, "Mint", light ? "#76B279" : "#C8E6BA");
-            Set(r, "Cream", light ? "#1E3A2C" : "#F3F7E9");
-            Set(r, "Muted", light ? "#5D7867" : "#B0CAB5");
-            Set(r, "Gold", light ? "#A87B22" : "#E3C98B");
-            Set(r, "Hairline", light ? "#385E9A63" : "#2EA7D39F");
-            Set(r, "Track", light ? "#2E5E9A63" : "#24C8E6BA");
-            Set(r, "OnAccent", light ? "#F8FBF1" : "#142820");
-            Set(r, "ShadowLayer", light ? "#06243A2C" : "#0A000000"); // stacked 6x = soft falloff
+            Set(r, "Surface", p.Surface);
+            Set(r, "SurfaceHover", p.SurfaceHover);
+            Set(r, "Sage", p.Sage);
+            Set(r, "Mint", p.Mint);
+            Set(r, "Cream", p.Cream);
+            Set(r, "Muted", p.Muted);
+            Set(r, "Gold", p.Gold);
+            Set(r, "Hairline", p.Hairline);
+            Set(r, "Track", p.Track);
+            Set(r, "OnAccent", p.OnAccent);
+            Set(r, "ShadowLayer", p.ShadowLayer); // stacked 6x = soft falloff
 
-            // The island itself is always a near-black OLED capsule with very subtle forest-green light.
+            // The island itself is always a near-black OLED capsule with very subtle forest-green light, in every style.
             var island = new LinearGradientBrush(C("#040605"), C("#08110C"), 90);
             island.Freeze();
             r["IslandBrush"] = island;
@@ -55,20 +57,27 @@ namespace ForestFocus.App
             Set(r, "LeafTrack", "#1FA7D39F");
             Set(r, "LeafArc", "#8CA7D39F");
 
-            var ring = new LinearGradientBrush(light ? C("#5E9A63") : C("#A7D39F"), light ? C("#8CC48A") : C("#D9EFC9"), 45);
-            ring.Freeze();
-            r["RingBrush"] = ring;
-            var goldRing = new LinearGradientBrush(light ? C("#C29A3A") : C("#E3C98B"), light ? C("#8CC48A") : C("#C8E6BA"), 45);
-            goldRing.Freeze();
-            r["GoldRingBrush"] = goldRing;
+            r["RingBrush"] = Gradient(p.RingStart, p.RingEnd, 45);
+            r["GoldRingBrush"] = Gradient(p.GoldRingStart, p.GoldRingEnd, 45);
         }
 
-        private static void Set(ResourceDictionary r, string key, string hex)
+        /// <summary>A frozen two-colour gradient (90 = top to bottom, 45 = the rings' diagonal).</summary>
+        public static Brush Gradient(string from, string to, double angle)
+        {
+            var b = new LinearGradientBrush(C(from), C(to), angle);
+            b.Freeze();
+            return b;
+        }
+
+        /// <summary>A frozen plain brush.</summary>
+        public static Brush Solid(string hex)
         {
             var b = new SolidColorBrush(C(hex));
             b.Freeze();
-            r[key] = b;
+            return b;
         }
+
+        private static void Set(ResourceDictionary r, string key, string hex) { r[key] = Solid(hex); }
     }
 
     /// <summary>Soft damped spring: quick settle with one gentle ~4% overshoot.</summary>

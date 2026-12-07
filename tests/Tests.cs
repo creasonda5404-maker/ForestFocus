@@ -9,7 +9,7 @@ using ForestFocus.Core;
 
 namespace ForestFocus.Tests
 {
-    internal static class Program
+    internal static partial class Program
     {
         private static int _pass, _fail;
         private static readonly List<string> Failures = new List<string>();
@@ -731,6 +731,50 @@ namespace ForestFocus.Tests
 
             MultiDisplayTests();
             CompactIslandTests();
+
+            MusicTests();
+
+            NotesTests();
+
+            CalendarTests();
+
+            BatteryTests();
+
+            RulesTests();
+
+            LooksTests();
+
+            TimeTests();
+
+            SoundTests();
+
+            ClipTests();
+
+            PcTests();
+
+            KeysTests();
+
+            PillTests();
+
+            DownloadsTests();
+
+            ComfortsTests();
+
+            BackdropTests();
+
+            MotionTests();
+
+            AgendaTests();
+
+            ControlTests();
+
+            GrabTests();
+
+            ShelfTests();
+
+            TextToolsTests();
+
+            GameTests();
 
             if (audio)
             {

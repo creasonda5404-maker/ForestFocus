@@ -24,6 +24,8 @@ namespace ForestFocus.Audio
         public SoundTheme Theme = SoundTheme.ForestChimes;
         public double Volume = 0.6;   // 0..1, perceptual (squared)
         public bool Enabled = true;
+        /// <summary>Nothing is ever played, previews included (a test run: someone may be listening to something else).</summary>
+        public bool Silent;
         /// <summary>Returns true when Windows says now is not a good time (fullscreen, presentation, quiet time).</summary>
         public Func<bool> ShouldStayQuiet;
 
@@ -64,6 +66,7 @@ namespace ForestFocus.Audio
         /// <summary>Play an event sound. Previews ignore the mute switch and quiet hours (the user asked for them).</summary>
         public bool Play(SoundEvent ev, bool preview)
         {
+            if (Silent) { SuppressedCount++; return false; }
             if (!preview)
             {
                 if (!Enabled) { SuppressedCount++; return false; }

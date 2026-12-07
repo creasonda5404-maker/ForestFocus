@@ -6,7 +6,7 @@ Dynamic-Island-style pill; all of them are views of **one** shared timer.
 ## Run it
 
 ```
-C:\Users\acrj1\Drei-Rice-Laptop\ForestFocus\dist\ForestFocus.exe
+C:\Users\acrj1\src\ForestFocus\dist\ForestFocus.exe
 ```
 
 Double-click the exe (no installer, no admin rights). Click any pill to open that display's dashboard, then
@@ -47,12 +47,52 @@ ships with Windows' .NET Framework 4.8; nothing is downloaded).
   most ~30 s and can never double-count. On launch the app starts idle (optionally auto-start in Settings).
 
 Data stays on this PC: `%LOCALAPPDATA%\ForestFocus\` (`settings.json`, `stats.json`, `displays.txt` diagnostics).
-No accounts, network, or telemetry. "Launch at Windows sign-in" is off unless you turn it on (per-user Run key).
+The timer and the statistics never use the network, and there is no telemetry. The Music and Claude tabs added
+later do go online, only for what they show (see below). "Launch at Windows sign-in" is off unless you turn it on
+(per-user Run key).
+
+## Music, Claude and Tools (added December 2026)
+
+The dashboard has eight tabs: Focus, Today, **Calendar**, Progress, **Music**, **Duet**, **Tools**, Settings. The new ones
+follow the look of the old ones and only work while they are on screen.
+
+- **Music**: shows and controls whatever Windows says is playing (Spotify, a browser tab with YouTube Music, any
+  player), with cover, seek bar and synced lyrics. Lyrics come from lrclib.net: only the song's title and artist are
+  sent, nothing at all for ordinary browser videos, and Settings → MUSIC → *Look up lyrics online* turns it off.
+  Found lyrics are kept in `lyrics\`.
+- **Calendar** (its own tab since 5 December 2026, before that a view of Tools): the month with a dot on days that
+  have events, the chosen day's events with "now" and "in 25 min" hints, and *Connect a calendar* for school or
+  Google calendars. The Spotify light player and the queue were removed the same day; Music shows the lyrics.
+- **Light around the screen / lyric line**: while a song plays, a thin light in the cover's colours sits at the
+  screen edges and the sung line shows above the taskbar. Both are click-through, switch off in Settings → MUSIC,
+  and are gone while a fullscreen app is up. The pulse follows how loud the PC's output is (a level meter; no sound
+  is recorded).
+- **Duet**: Claude (claude.ai) in a small page of its own inside the dashboard, using Microsoft's WebView2. Its
+  sign-in and cookies live in `WebView2\`. Nothing of it runs until the tab is opened the first time, and it is
+  closed again after ten minutes out of sight.
+- **Tools**: *PC* (processor, memory, graphics card, network; Bluetooth, Wi-Fi and Dark mode switches, a VPN sign,
+  and a power row: Lock, Sleep, Restart, Shut down. Sleep, Restart, Shut down and Bluetooth *off* need a second
+  press within 3 s, and the power buttons do nothing while a game is open), *Mixer* (the volume of each program,
+  the same numbers as Windows' own mixer; a program is only asked for its file name, never opened), *Clipboard*
+  (the last texts you copied, kept in memory only and never written to disk; *Area*, *Screen*, *Colour* and *Text*
+  grab the screen, a colour or the words in a part of it, with a small markup editor and saving to
+  Pictures\Screenshots; and the *Shelf*: files dropped on the island are kept here as links, never moved) and
+  *Notes* (`notes.txt`, with *Aa* text tools: case, sort and join lines, counts; one Ctrl+Z undoes them).
+- **Desktop when tabbed out** (Settings → PC): games such as Forza Horizon leave a black full-screen layer when you
+  tab out; Forest Focus makes it see-through until you go back (it can only do so when the game is not running as
+  administrator).
+- **Liquid open and close** (Settings → Look & feel, off by default): the island pours open and folds back like a
+  drop of water instead of the usual spring.
 
 ## Tests
 
-- `obj\ForestFocus.Tests.exe` (built by `build.ps1`): 301 checks — timer transitions, pause accuracy, 100 accelerated
-  cycles, sleep/lock/idle logic, stats crash-safety, audio shape, and SIMULATED multi-display layouts (mixed DPI,
-  negative coordinates, connect/disconnect, mirrored outputs, HeyClicky placement, island detection).
+- `obj\ForestFocus.Tests.exe` (built by `build.ps1`): 10163 checks (5 December 2026) — timer transitions, pause accuracy, 100 accelerated
+  cycles, sleep/lock/idle logic, stats crash-safety, audio shape, SIMULATED multi-display layouts (mixed DPI,
+  negative coordinates, connect/disconnect, mirrored outputs, HeyClicky placement, island detection), and the logic
+  behind the newer tabs (lyrics files, cover colours, the calendar list, screenshots, the shelf, the switches, what is sent to the lyrics site,
+  program names in the mixer).
+- `ForestFocus.exe --snapshot=DIR [--scenes=a,b,...]`: draws every tab far off the screen, saves a picture of each
+  into DIR and exits. It uses its own settings folder (DIR\data), makes no sound and changes no volume. Build to
+  another folder first (`build.ps1 -OutDir obj\stage`), because `dist` is in use while the app runs.
 - `tests\ui-test.ps1`: drives the real app on the REAL monitors with a throw-away profile (real mouse clicks inside
   the app's own windows; cursor restored).
