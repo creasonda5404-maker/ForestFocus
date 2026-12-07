@@ -14,9 +14,9 @@ namespace ForestFocus.App
     /// <summary>
     /// The Game tab: Fortnite's resolution in one tap. A card says what Fortnite will start with and whether it is
     /// open; below, Default (the screen's own size) and the stretched sizes the screen can show. A pick is written at
-    /// once while Fortnite is closed, or waits until it closes (GameResService). "Stretch the whole PC" runs Windows
-    /// itself at the same size, so Fullscreen never has to change the screen's mode (no flicker on a desktop switch);
-    /// while it is on, the PC follows every pick, and Default puts both back to the screen's own size.
+    /// once while Fortnite is closed, or waits until it closes (GameResService). The whole PC always follows a pick:
+    /// Windows runs at the same size (no flicker on a desktop switch), Laptop res switches to only the HDMI dummy at
+    /// 2560 x 1600 (for RustDesk from the laptop), and any other pick switches back to only the real monitor.
     /// </summary>
     internal sealed partial class IslandWindow
     {
@@ -32,7 +32,6 @@ namespace ForestFocus.App
         private TextBlock _gmSize, _gmSub, _gmState, _gmNote, _gmPcDesc;
         private Ellipse _gmStateDot;
         private StackPanel _gmRowsHost;
-        private CheckBox _gmPcSwitch;
         private readonly List<GameRow> _gmRows = new List<GameRow>();
         private bool _gmShown, _gmHooked;
 
@@ -80,8 +79,8 @@ namespace ForestFocus.App
             _gmRowsHost = new StackPanel();
             sp.Children.Add(_gmRowsHost);
 
-            // the whole PC: a hairline, then a row like the ones above (an icon where they have their radio, a switch
-            // where they have their tag)
+            // the whole PC: a hairline, then a row like the ones above (an icon where they have their radio); it always
+            // follows the pick, so there is nothing to switch
             var line = new Border { Height = 1, Margin = new Thickness(12, 3, 12, 2) };
             line.SetResourceReference(Border.BackgroundProperty, "Hairline");
             sp.Children.Add(line);
@@ -95,20 +94,14 @@ namespace ForestFocus.App
             icon.Margin = new Thickness(0, 0, 12, 0);
             pc.Children.Add(icon);
             var words = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
-            words.Children.Add(Text("Stretch the whole PC", 13, "Cream", FontWeights.Normal, null));
+            words.Children.Add(Text("Whole PC follows your pick", 13, "Cream", FontWeights.Normal, null));
             _gmPcDesc = Text("", 11.5, "Muted", FontWeights.Normal, null);
             _gmPcDesc.TextTrimming = TextTrimming.CharacterEllipsis;
             Typography.SetNumeralAlignment(_gmPcDesc, FontNumeralAlignment.Tabular);
             words.Children.Add(_gmPcDesc);
             Grid.SetColumn(words, 1);
             pc.Children.Add(words);
-            _gmPcSwitch = new CheckBox { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(10, 0, 0, 0) };
-            _gmPcSwitch.SetResourceReference(StyleProperty, "Switch");
-            AutomationProperties.SetName(_gmPcSwitch, "Stretch the whole PC");
-            _gmPcSwitch.ToolTip = "Windows runs at the game's size, so switching desktops or tabbing out never flickers. Everything on the PC looks stretched. Black bars? Set NVIDIA scaling to Full-screen.";
-            _gmPcSwitch.Click += (s, e) => GamePcSwitch(_gmPcSwitch.IsChecked == true);
-            Grid.SetColumn(_gmPcSwitch, 2);
-            pc.Children.Add(_gmPcSwitch);
+            pc.ToolTip = "Windows runs at the size you pick, so switching desktops or tabbing out never flickers. Laptop res uses only the HDMI dummy; every other pick uses only your monitor. Black bars? Set NVIDIA scaling to Full-screen.";
             sp.Children.Add(pc);
 
             _gmNote = Text("", 11.5, "Muted", FontWeights.Normal, null);
@@ -166,7 +159,8 @@ namespace ForestFocus.App
                 r.Name = Text(c.Name, 13, "Cream", FontWeights.Normal, null);
                 int wider = c.WiderPercent(sw, sh);
                 bool bigger = sw > 0 && sh > 0 && (c.Width > sw || c.Height > sh);
-                TextBlock sub = Text(c.Size + "  ·  " + (bigger ? "bigger than this screen" : wider == 0 ? "sharpest, widest view" : wider + "% wider"), 11.5, "Muted", FontWeights.Normal, null);
+                string extra = bigger ? (svc.HasLaptopScreen ? "HDMI dummy only (RustDesk)" : "bigger than this screen") : wider == 0 ? "sharpest, widest view" : wider + "% wider";
+                TextBlock sub = Text(c.Size + "  ·  " + extra, 11.5, "Muted", FontWeights.Normal, null);
                 Typography.SetNumeralAlignment(sub, FontNumeralAlignment.Tabular);
                 words.Children.Add(r.Name);
                 words.Children.Add(sub);
@@ -181,7 +175,7 @@ namespace ForestFocus.App
 
                 r.Box = new Border { CornerRadius = new CornerRadius(12), BorderThickness = new Thickness(1), Padding = new Thickness(12, 6, 10, 7), Child = g, BorderBrush = Brushes.Transparent, Background = Brushes.Transparent };
                 ResChoice pick = c;
-                r.Button = Btn("RowButton", r.Box, "Fortnite at " + c.Size + (bigger ? " (" + c.Name + ", bigger than this screen)" : wider == 0 ? " (Default)" : " (" + wider + "% wider)"), (s, e) => GamePick(pick));
+                r.Button = Btn("RowButton", r.Box, "Fortnite at " + c.Size + (bigger ? " (" + c.Name + ", " + extra + ")" : wider == 0 ? " (Default)" : " (" + wider + "% wider)"), (s, e) => GamePick(pick));
                 r.Button.Padding = new Thickness(0);
                 r.Button.Margin = new Thickness(0, 0, 0, 1);
                 _gmRows.Add(r);
@@ -193,34 +187,12 @@ namespace ForestFocus.App
         {
             GameResService svc = _c.GameRes;
             if (svc == null) return;
-            bool pcOn = svc.PcStretched;
             int w, h, m;
             bool known = svc.ReadCurrent(out w, out h, out m);
             // the size it already has, while a different one waits: the tap takes the waiting one back
             if (svc.Pending != null && known && c.Same(w, h) && m == GameRes.Fullscreen) svc.CancelPending();
-            else svc.Choose(c);
-            // the whole PC is stretched: it follows the pick (Default = back to the screen's own size)
-            if (pcOn) GameSyncPc();
+            else svc.Choose(c);   // writes Fortnite's size and switches the whole PC (both wait while Fortnite runs)
             RefreshGame();
-        }
-
-        private void GamePcSwitch(bool on)
-        {
-            GameResService svc = _c.GameRes;
-            if (svc == null) return;
-            if (on) GameSyncPc();
-            else svc.SetPc(svc.NativeW, svc.NativeH);
-            RefreshGame();
-        }
-
-        /// <summary>Run the PC at the size Fortnite will use.</summary>
-        private void GameSyncPc()
-        {
-            GameResService svc = _c.GameRes;
-            int w, h, m;
-            bool known = svc.ReadCurrent(out w, out h, out m);
-            ResChoice t = GameRes.PcTarget(svc.Pending, known, w, h, svc.NativeW, svc.NativeH);
-            svc.SetPc(t.Width, t.Height);
         }
 
         private void RefreshGame()
@@ -268,20 +240,12 @@ namespace ForestFocus.App
                 r.Tag.SetResourceReference(TextBlock.ForegroundProperty, waits ? "Gold" : "Sage");
             }
 
-            // the whole PC: on while Windows runs at a size other than the screen's own
+            // the whole PC: what Windows runs at right now
             int dw = 0, dh = 0;
-            bool pcOn = nw > 0 && svc.ReadDesktop(out dw, out dh) && (dw != nw || dh != nh);
-            if (!pcOn) { dw = nw; dh = nh; }
-            ResChoice target = GameRes.PcTarget(pending, known, w, h, nw, nh);
-            bool stretchy = nw > 0 && !target.Same(nw, nh);
-            _gmPcSwitch.IsChecked = pcOn;
-            _gmPcSwitch.IsEnabled = !svc.PcBusy && nw > 0 && (pcOn || stretchy);
-            string desk = dw + " × " + dh;
+            if (!svc.ReadDesktop(out dw, out dh)) { dw = nw; dh = nh; }
             if (svc.PcBusy) _gmPcDesc.Text = "Changing the screen…";
-            else if (pcOn && stretchy && !target.Same(dw, dh)) _gmPcDesc.Text = "Windows at " + desk + "  ·  Fortnite " + target.Size;
-            else if (pcOn) _gmPcDesc.Text = "Windows at " + desk + "  ·  no flicker";
-            else if (stretchy) _gmPcDesc.Text = "Windows at " + target.Size + " too  ·  no flicker";
-            else _gmPcDesc.Text = "Pick a stretched size first";
+            else if (svc.LaptopMode) _gmPcDesc.Text = "HDMI dummy only  ·  " + GameRes.LaptopW + " × " + GameRes.LaptopH;
+            else _gmPcDesc.Text = "Windows at " + dw + " × " + dh + (dw == nw && dh == nh ? "" : "  ·  no flicker");
 
             string note = null;
             if (svc.Problem != null) note = svc.Problem;

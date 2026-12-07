@@ -29,6 +29,8 @@ namespace ForestFocus.App
         private readonly Dispatcher _ui;
         private List<int[]> _modes = new List<int[]>();
         private int _fakeW, _fakeH;
+        private bool _fakeLaptop;
+        private List<ScreenModes.Screen> _screens = new List<ScreenModes.Screen>();
 
         /// <summary>Test runs: what would have been changed in Windows ("game dry pc-res 1280x1024@180").</summary>
         public static readonly List<string> DryLog = new List<string>();
@@ -95,18 +97,20 @@ namespace ForestFocus.App
         }
 
         /// <summary>
-        /// The screen the game runs on (the main one): Default (its own size, even while the desktop is stretched) and
-        /// the stretched sizes it can show at its full refresh rate.
+        /// The home screen (the real monitor: the connected screen with the highest refresh rate): Default (its own
+        /// size, even while the desktop is stretched), the stretched sizes it can show at full refresh rate, and Laptop res.
         /// </summary>
         public List<ResChoice> Choices()
         {
-            _modes = ScreenModes.All();
+            _screens = ScreenModes.Screens();
+            ScreenModes.Screen home = ScreenModes.Home(_screens);
+            _modes = home != null ? home.Modes : new List<int[]>();
             int w, h, hz;
             if (!GameRes.PickNative(_modes, out w, out h, out hz))
             {
                 // no list from Windows: the desktop's size is the best guess (a test run without one: 1080p)
                 hz = 0;
-                if (!ScreenModes.Desktop(out w, out h) && TestArgs.Active) { w = 1920; h = 1080; }
+                if (!ScreenModes.Desktop(null, out w, out h) && TestArgs.Active) { w = 1920; h = 1080; }
             }
             NativeW = w;
             NativeH = h;
@@ -114,7 +118,28 @@ namespace ForestFocus.App
             return GameRes.Choices(w, h, hz > 0 ? GameRes.SizesAt(_modes, hz) : null);
         }
 
-        /// <summary>The size the Windows desktop runs at (its saved setting, not a game's fullscreen mode of the moment).</summary>
+        /// <summary>True when another connected screen (an HDMI dummy) can run Laptop res while the home screen can't.</summary>
+        public bool HasLaptopScreen
+        {
+            get
+            {
+                if (TestArgs.Active) return TestArgs.Has("laptop-screen");
+                return ScreenModes.LaptopScreen(_screens, ScreenModes.Home(_screens), GameRes.LaptopW, GameRes.LaptopH) != null;
+            }
+        }
+
+        /// <summary>True while the laptop screen (the dummy) is the main screen.</summary>
+        public bool LaptopMode
+        {
+            get
+            {
+                if (TestArgs.Active) return _fakeLaptop;
+                ScreenModes.Screen l = ScreenModes.LaptopScreen(_screens, ScreenModes.Home(_screens), GameRes.LaptopW, GameRes.LaptopH);
+                return l != null && l.Active && l.Primary;
+            }
+        }
+
+        /// <summary>The size the home screen's desktop runs at (its saved setting, not a game's fullscreen mode of the moment).</summary>
         public bool ReadDesktop(out int width, out int height)
         {
             if (TestArgs.Active)
@@ -125,49 +150,54 @@ namespace ForestFocus.App
                 height = _fakeH;
                 return width > 0;
             }
-            return ScreenModes.Desktop(out width, out height);
-        }
-
-        /// <summary>True when the desktop runs at a size other than the screen's own ("Stretch the whole PC" is on).</summary>
-        public bool PcStretched
-        {
-            get
-            {
-                int w, h;
-                return NativeW > 0 && ReadDesktop(out w, out h) && (w != NativeW || h != NativeH);
-            }
+            ScreenModes.Screen home = ScreenModes.Home(_screens);
+            return ScreenModes.Desktop(home != null ? home.Device : null, out width, out height);
         }
 
         /// <summary>
-        /// Run the whole PC at this size (the screen's own size turns the stretch off). Windows takes a moment to change
-        /// the screen, so it runs off the UI thread; Changed is raised when it is done. Test runs only write a dry line.
+        /// The whole PC follows a pick: Laptop res switches Windows to only the laptop screen (an HDMI dummy) at that size;
+        /// any other pick switches back to only the home screen at that size. Never two screens at once. Windows takes a moment, so it runs off the UI thread; Changed is raised when done.
+        /// Test runs only write a dry line.
         /// </summary>
-        public void SetPc(int width, int height)
+        public void ApplyPc(ResChoice c)
         {
-            if (PcBusy || width <= 0 || height <= 0) return;
+            if (c == null || PcBusy) return;
+            bool laptop = c.Same(GameRes.LaptopW, GameRes.LaptopH) && !(NativeW == c.Width && NativeH == c.Height) && HasLaptopScreen;
             int cw, ch;
-            if (ReadDesktop(out cw, out ch) && cw == width && ch == height) return;
+            if (!laptop && !LaptopMode && ReadDesktop(out cw, out ch) && cw == c.Width && ch == c.Height) return;
+            if (laptop && LaptopMode) return;
             Problem = null;
-            int hz = GameRes.BestHz(_modes, width, height, NativeHz > 0 ? NativeHz + 1 : 0);
-            string what = width + "x" + height + (hz > 0 ? "@" + hz : "");
             if (TestArgs.Active)
             {
-                _fakeW = width;
-                _fakeH = height;
-                lock (DryLog) { if (DryLog.Count < 100) DryLog.Add("game dry pc-res " + what); }
+                if (laptop) { _fakeLaptop = true; Dry("game dry laptop-screen " + c.Width + "x" + c.Height + " only, home screen off"); }
+                else
+                {
+                    int hz = GameRes.BestHz(_modes, c.Width, c.Height, NativeHz > 0 ? NativeHz + 1 : 0);
+                    _fakeLaptop = false; _fakeW = c.Width; _fakeH = c.Height;
+                    Dry("game dry pc-res " + c.Width + "x" + c.Height + (hz > 0 ? "@" + hz : ""));
+                }
+                Raise();
+                return;
+            }
+            if (!laptop && (c.Width > NativeW || c.Height > NativeH))
+            {
+                Problem = "This screen can't run at " + c.Size + " and there is no second screen (HDMI dummy) that can. Windows stays as it is.";
                 Raise();
                 return;
             }
             PcBusy = true;
             Raise();
+            int w = c.Width, h = c.Height;
             ThreadPool.QueueUserWorkItem(_ =>
             {
                 string err;
-                try { err = ScreenModes.Set(width, height, hz); }
+                try { err = laptop ? ScreenModes.LaptopOn(w, h) : ScreenModes.HomeOnly(w, h); }
                 catch (Exception ex) { err = "Could not change the screen: " + ex.Message; }
-                _ui.BeginInvoke(new Action(() => { PcBusy = false; if (err != null) Problem = err; Raise(); }));
+                _ui.BeginInvoke(new Action(() => { PcBusy = false; _screens = ScreenModes.Screens(); if (err != null) Problem = err; Raise(); }));
             });
         }
+
+        private static void Dry(string line) { lock (DryLog) { if (DryLog.Count < 100) DryLog.Add(line); } }
 
         private static bool ParseSize(string v, out int w, out int h)
         {
@@ -196,6 +226,7 @@ namespace ForestFocus.App
             Pending = null;
             _wait.Stop();
             Write(c);
+            ApplyPc(c);
             Raise();
             return true;
         }
@@ -222,6 +253,7 @@ namespace ForestFocus.App
             Pending = null;
             _wait.Stop();
             Write(c);
+            ApplyPc(c);
             Raise();
         }
 
@@ -264,9 +296,21 @@ namespace ForestFocus.App
         public void Dispose() { _wait.Stop(); }
     }
 
-    /// <summary>The main screen's modes (Windows' own list), the desktop's saved size, and changing that size.</summary>
+    /// <summary>
+    /// The screens Windows knows (each with its modes), the desktop's saved size, and changing which screen is the main
+    /// one and at what size. Every change is tried first, so a size a screen cannot show is never set.
+    /// </summary>
     internal static class ScreenModes
     {
+        internal sealed class Screen
+        {
+            public string Device, MonitorId;
+            public bool Active, Primary;
+            public int MaxHz;
+            public List<int[]> Modes = new List<int[]>();
+            public bool Has(int w, int h) { foreach (int[] m in Modes) if (m[0] == w && m[1] == h) return true; return false; }
+        }
+
         [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
         private struct DEVMODE
         {
@@ -280,15 +324,39 @@ namespace ForestFocus.App
             public int dmICMMethod, dmICMIntent, dmMediaType, dmDitherType, dmReserved1, dmReserved2, dmPanningWidth, dmPanningHeight;
         }
 
+        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+        private struct DISPLAY_DEVICE
+        {
+            public int cb;
+            [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)] public string DeviceName;
+            [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 128)] public string DeviceString;
+            public int StateFlags;
+            [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 128)] public string DeviceID;
+            [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 128)] public string DeviceKey;
+        }
+
         [DllImport("user32.dll", CharSet = CharSet.Unicode)]
         private static extern bool EnumDisplaySettingsW(string device, int mode, ref DEVMODE dm);
 
         [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+        private static extern bool EnumDisplayDevicesW(string device, int index, ref DISPLAY_DEVICE dd, int flags);
+
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)]
         private static extern int ChangeDisplaySettingsExW(string device, ref DEVMODE dm, IntPtr hwnd, int flags, IntPtr param);
 
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+        private static extern int ChangeDisplaySettingsExW(string device, IntPtr dm, IntPtr hwnd, int flags, IntPtr param);
+
+        [DllImport("user32.dll")]
+        private static extern int SetDisplayConfig(uint numPaths, IntPtr paths, uint numModes, IntPtr modes, uint flags);
+
         private const int EnumCurrentSettings = -1, EnumRegistrySettings = -2;
-        private const int CdsUpdateRegistry = 1, CdsTest = 2;
-        private const int DmPelsWidth = 0x80000, DmPelsHeight = 0x100000, DmDisplayFrequency = 0x400000;
+        private const int CdsUpdateRegistry = 1, CdsTest = 2, CdsSetPrimary = 0x10, CdsNoReset = 0x10000000;
+        private const int DmPosition = 0x20, DmPelsWidth = 0x80000, DmPelsHeight = 0x100000, DmDisplayFrequency = 0x400000;
+        private const int AttachedToDesktop = 1, PrimaryDevice = 4;
+        private const uint SdcTopologyExtend = 4, SdcApply = 0x80;
+
+        private static string _homeId;
 
         private static DEVMODE New()
         {
@@ -297,31 +365,74 @@ namespace ForestFocus.App
             return dm;
         }
 
-        /// <summary>Every mode of the main screen: {width, height, hz}.</summary>
-        public static List<int[]> All()
+        /// <summary>Every screen with a monitor plugged in (on or off), with its modes {width, height, hz}.</summary>
+        public static List<Screen> Screens()
         {
-            var list = new List<int[]>();
+            var list = new List<Screen>();
             try
             {
                 for (int i = 0; ; i++)
                 {
-                    DEVMODE m = New();
-                    if (!EnumDisplaySettingsW(null, i, ref m)) break;
-                    list.Add(new[] { m.dmPelsWidth, m.dmPelsHeight, m.dmDisplayFrequency });
+                    var dd = new DISPLAY_DEVICE(); dd.cb = Marshal.SizeOf(typeof(DISPLAY_DEVICE));
+                    if (!EnumDisplayDevicesW(null, i, ref dd, 0)) break;
+                    // the monitor on this output: an output can list a switched-off plug too, so the active one wins
+                    string monId = "";
+                    for (int j = 0; j < 8; j++)
+                    {
+                        var mon = new DISPLAY_DEVICE(); mon.cb = Marshal.SizeOf(typeof(DISPLAY_DEVICE));
+                        if (!EnumDisplayDevicesW(dd.DeviceName, j, ref mon, 0)) break;
+                        if (monId == "" || (mon.StateFlags & 1) != 0) monId = mon.DeviceID ?? "";
+                        if ((mon.StateFlags & 1) != 0) break;
+                    }
+                    var s = new Screen { Device = dd.DeviceName, MonitorId = monId, Active = (dd.StateFlags & AttachedToDesktop) != 0, Primary = (dd.StateFlags & PrimaryDevice) != 0 };
+                    for (int m = 0; ; m++)
+                    {
+                        DEVMODE x = New();
+                        if (!EnumDisplaySettingsW(dd.DeviceName, m, ref x)) break;
+                        s.Modes.Add(new[] { x.dmPelsWidth, x.dmPelsHeight, x.dmDisplayFrequency });
+                        if (x.dmDisplayFrequency > s.MaxHz) s.MaxHz = x.dmDisplayFrequency;
+                    }
+                    // a switched-off output may still list modes (Windows can't always tell which output the plug is on)
+                    if (s.Modes.Count > 0) list.Add(s);
                 }
             }
             catch (Exception) { }
             return list;
         }
 
-        /// <summary>The desktop's saved size (not a game's fullscreen size of the moment).</summary>
-        public static bool Desktop(out int width, out int height)
+        /// <summary>The real monitor: the screen with the highest refresh rate, on or off (a dummy plug runs at 60 Hz).</summary>
+        public static Screen Home(List<Screen> screens)
+        {
+            if (screens == null || screens.Count == 0) return null;
+            // the monitor seen as home before (it is off while the dummy runs alone)
+            if (_homeId != null) foreach (Screen s in screens) if (s.MonitorId == _homeId) return s;
+            // else: a screen that can't run Laptop res (a dummy can), highest refresh rate first; else just the fastest
+            Screen best = null;
+            foreach (Screen s in screens)
+                if (!s.Has(GameRes.LaptopW, GameRes.LaptopH) && (best == null || s.MaxHz > best.MaxHz || (s.MaxHz == best.MaxHz && s.Active && !best.Active))) best = s;
+            if (best == null) foreach (Screen s in screens) if (best == null || s.MaxHz > best.MaxHz || (s.MaxHz == best.MaxHz && s.Active && !best.Active)) best = s;
+            if (best.Active && best.Primary && !string.IsNullOrEmpty(best.MonitorId)) _homeId = best.MonitorId;
+            return best;
+        }
+
+        /// <summary>Another screen (on or off) that can run w x h when the home screen can't: the HDMI dummy. Null = none.</summary>
+        public static Screen LaptopScreen(List<Screen> screens, Screen home, int w, int h)
+        {
+            if (screens == null || home == null || home.Has(w, h)) return null;
+            Screen off = null;
+            foreach (Screen s in screens)
+                if (s.Device != home.Device && s.Has(w, h)) { if (s.Active) return s; if (off == null) off = s; }
+            return off;
+        }
+
+        /// <summary>The desktop's saved size on this screen (null = the main one).</summary>
+        public static bool Desktop(string device, out int width, out int height)
         {
             width = height = 0;
             try
             {
                 DEVMODE dm = New();
-                if (!EnumDisplaySettingsW(null, EnumRegistrySettings, ref dm)) return false;
+                if (!EnumDisplaySettingsW(device, EnumRegistrySettings, ref dm)) return false;
                 width = dm.dmPelsWidth;
                 height = dm.dmPelsHeight;
                 return width > 0 && height > 0;
@@ -329,24 +440,86 @@ namespace ForestFocus.App
             catch (Exception) { return false; }
         }
 
-        /// <summary>
-        /// Run the main screen's desktop at this size (and refresh rate, 0 = Windows picks), saved so it stays after a
-        /// restart. Tried first, so a size the screen cannot show is never set. Null = done, else what went wrong.
-        /// </summary>
-        public static string Set(int width, int height, int hz)
+        private static int BestHz(Screen s, int w, int h)
+        {
+            int best = 0;
+            foreach (int[] m in s.Modes) if (m[0] == w && m[1] == h && m[2] > best) best = m[2];
+            return best;
+        }
+
+        private static string Stage(Screen s, int w, int h, int x, int y, bool primary)
         {
             DEVMODE dm = New();
-            if (!EnumDisplaySettingsW(null, EnumCurrentSettings, ref dm)) return "Windows did not say what the screen runs at. Nothing was changed.";
-            dm.dmPelsWidth = width;
-            dm.dmPelsHeight = height;
-            dm.dmFields = DmPelsWidth | DmPelsHeight;
+            EnumDisplaySettingsW(s.Device, EnumRegistrySettings, ref dm);
+            dm.dmPelsWidth = w;
+            dm.dmPelsHeight = h;
+            dm.dmPositionX = x;
+            dm.dmPositionY = y;
+            dm.dmFields = DmPelsWidth | DmPelsHeight | DmPosition;
+            int hz = BestHz(s, w, h);
             if (hz > 0) { dm.dmDisplayFrequency = hz; dm.dmFields |= DmDisplayFrequency; }
-            int r = ChangeDisplaySettingsExW(null, ref dm, IntPtr.Zero, CdsTest, IntPtr.Zero);
-            if (r != 0) return "This screen can't run at " + width + " × " + height + ". Nothing was changed.";
-            r = ChangeDisplaySettingsExW(null, ref dm, IntPtr.Zero, CdsUpdateRegistry, IntPtr.Zero);
-            if (r == 1) return "Windows will use " + width + " × " + height + " after a restart.";
-            if (r != 0) return "Windows refused " + width + " × " + height + " (" + r + ").";
-            return null;
+            int r = ChangeDisplaySettingsExW(s.Device, ref dm, IntPtr.Zero, CdsTest, IntPtr.Zero);
+            if (r != 0) return "That screen can't run at " + w + " × " + h + ". Nothing was changed.";
+            r = ChangeDisplaySettingsExW(s.Device, ref dm, IntPtr.Zero, CdsUpdateRegistry | CdsNoReset | (primary ? CdsSetPrimary : 0), IntPtr.Zero);
+            return r == 0 ? null : "Windows refused " + w + " × " + h + " (" + r + ").";
+        }
+
+        private static void Detach(Screen s)
+        {
+            DEVMODE dm = New();
+            dm.dmFields = DmPelsWidth | DmPelsHeight | DmPosition;
+            ChangeDisplaySettingsExW(s.Device, ref dm, IntPtr.Zero, CdsUpdateRegistry | CdsNoReset, IntPtr.Zero);
+        }
+
+        private static string Commit()
+        {
+            int r = ChangeDisplaySettingsExW(null, IntPtr.Zero, IntPtr.Zero, 0, IntPtr.Zero);
+            return r == 0 ? null : "Windows could not change the screens (" + r + ").";
+        }
+
+        /// <summary>
+        /// The laptop screen (HDMI dummy) on as the ONLY screen at w x h; the home screen goes dark until the next pick.
+        /// A dummy Windows had switched off is switched on first (Extend). Null = done, else what went wrong.
+        /// </summary>
+        public static string LaptopOn(int w, int h)
+        {
+            List<Screen> all = Screens();
+            Screen home = Home(all), lap = LaptopScreen(all, home, w, h);
+            if (home == null || lap == null) return "No second screen (HDMI dummy) that can run " + w + " × " + h + " was found.";
+            if (!lap.Active)
+            {
+                SetDisplayConfig(0, IntPtr.Zero, 0, IntPtr.Zero, SdcTopologyExtend | SdcApply);
+                Thread.Sleep(1500);
+                all = Screens(); home = Home(all); lap = LaptopScreen(all, home, w, h);
+                if (home == null || lap == null || !lap.Active) return "Windows would not switch the second screen on.";
+            }
+            string err = Stage(lap, w, h, 0, 0, true);
+            if (err != null) return err;
+            Detach(home);
+            return Commit();
+        }
+
+        /// <summary>
+        /// The home screen as the only screen at w x h; a laptop screen that is on is switched off again.
+        /// Null = done, else what went wrong.
+        /// </summary>
+        public static string HomeOnly(int w, int h)
+        {
+            List<Screen> all = Screens();
+            Screen home = Home(all);
+            if (home == null) return "Windows did not say which screen is the main one. Nothing was changed.";
+            if (!home.Active)
+            {
+                SetDisplayConfig(0, IntPtr.Zero, 0, IntPtr.Zero, SdcTopologyExtend | SdcApply);
+                Thread.Sleep(1500);
+                all = Screens(); home = Home(all);
+                if (home == null || !home.Active) return "Windows would not switch the main screen back on.";
+            }
+            string err = Stage(home, w, h, 0, 0, true);
+            if (err != null) return err;
+            Screen lap = LaptopScreen(all, home, GameRes.LaptopW, GameRes.LaptopH);
+            if (lap != null && lap.Active) Detach(lap);
+            return Commit();
         }
     }
 }
