@@ -165,7 +165,8 @@ namespace ForestFocus.App
                 var words = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
                 r.Name = Text(c.Name, 13, "Cream", FontWeights.Normal, null);
                 int wider = c.WiderPercent(sw, sh);
-                TextBlock sub = Text(c.Size + "  ·  " + (wider == 0 ? "sharpest, widest view" : wider + "% wider"), 11.5, "Muted", FontWeights.Normal, null);
+                bool bigger = sw > 0 && sh > 0 && (c.Width > sw || c.Height > sh);
+                TextBlock sub = Text(c.Size + "  ·  " + (bigger ? "bigger than this screen" : wider == 0 ? "sharpest, widest view" : wider + "% wider"), 11.5, "Muted", FontWeights.Normal, null);
                 Typography.SetNumeralAlignment(sub, FontNumeralAlignment.Tabular);
                 words.Children.Add(r.Name);
                 words.Children.Add(sub);
@@ -180,7 +181,7 @@ namespace ForestFocus.App
 
                 r.Box = new Border { CornerRadius = new CornerRadius(12), BorderThickness = new Thickness(1), Padding = new Thickness(12, 6, 10, 7), Child = g, BorderBrush = Brushes.Transparent, Background = Brushes.Transparent };
                 ResChoice pick = c;
-                r.Button = Btn("RowButton", r.Box, "Fortnite at " + c.Size + (wider == 0 ? " (Default)" : " (" + wider + "% wider)"), (s, e) => GamePick(pick));
+                r.Button = Btn("RowButton", r.Box, "Fortnite at " + c.Size + (bigger ? " (" + c.Name + ", bigger than this screen)" : wider == 0 ? " (Default)" : " (" + wider + "% wider)"), (s, e) => GamePick(pick));
                 r.Button.Padding = new Thickness(0);
                 r.Button.Margin = new Thickness(0, 0, 0, 1);
                 _gmRows.Add(r);

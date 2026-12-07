@@ -44,6 +44,8 @@ namespace ForestFocus.Core
         // stretched sizes, mildest first; each is offered only when the screen can show it (at full refresh rate)
         private static readonly int[][] Stretched = { new[] { 1680, 1050 }, new[] { 1440, 1080 }, new[] { 1280, 1024 } };
         private static readonly string[] StretchedNames = { "Light stretch", "True stretch", "Max stretch" };
+        public const int LaptopW = 2560, LaptopH = 1600;
+        public const string LaptopName = "Laptop res";
 
         private static readonly string[] WidthKeys = { "ResolutionSizeX", "LastUserConfirmedResolutionSizeX", "DesiredScreenWidth", "LastUserConfirmedDesiredScreenWidth" };
         private static readonly string[] HeightKeys = { "ResolutionSizeY", "LastUserConfirmedResolutionSizeY", "DesiredScreenHeight", "LastUserConfirmedDesiredScreenHeight" };
@@ -65,6 +67,8 @@ namespace ForestFocus.Core
                 if (modes != null && !modes.Contains(w.ToString(CultureInfo.InvariantCulture) + "x" + h.ToString(CultureInfo.InvariantCulture))) continue;
                 list.Add(new ResChoice(StretchedNames[i], w, h));
             }
+            // the owner's laptop size: always offered and pickable (owner's choice), even on a screen that can't show it
+            if (!(screenW == LaptopW && screenH == LaptopH)) list.Add(new ResChoice(LaptopName, LaptopW, LaptopH));
             return list;
         }
 

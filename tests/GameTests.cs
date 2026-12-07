@@ -35,10 +35,11 @@ namespace ForestFocus.Tests
             Run("game: the choices for a 1080p screen, mildest stretch first", () =>
             {
                 List<ResChoice> c = GameRes.Choices(1920, 1080, all);
-                Eq(c.Count, 4, "Default + three stretched");
+                Eq(c.Count, 5, "Default + three stretched + Laptop res");
                 Eq(c[0].Name, "Default", "Default first");
                 Check(c[0].Same(1920, 1080), "Default is the screen's own size");
                 Check(c[1].Same(1680, 1050) && c[2].Same(1440, 1080) && c[3].Same(1280, 1024), "1680x1050, 1440x1080, 1280x1024");
+                Check(c[4].Same(2560, 1600) && c[4].Name == "Laptop res", "Laptop res 2560x1600 last");
                 Eq(c[0].WiderPercent(1920, 1080), 0, "Default is not stretched");
                 Eq(c[1].WiderPercent(1920, 1080), 11, "1680x1050: 11% wider");
                 Eq(c[2].WiderPercent(1920, 1080), 33, "1440x1080: 33% wider");
@@ -49,12 +50,14 @@ namespace ForestFocus.Tests
             Run("game: only sizes the screen can show are offered", () =>
             {
                 List<ResChoice> c = GameRes.Choices(1920, 1080, new List<string> { "1920x1080", "1440x1080" });
-                Eq(c.Count, 2, "Default + the one supported size");
+                Eq(c.Count, 3, "Default + the one supported size + Laptop res (always offered)");
                 Check(c[1].Same(1440, 1080), "1440x1080");
-                Eq(GameRes.Choices(1920, 1080, null).Count, 4, "null = every size");
-                Eq(GameRes.Choices(1280, 1024, null).Count, 1, "a 5:4 screen: nothing narrower to stretch to");
-                Eq(GameRes.Choices(1680, 1050, null).Count, 2, "a 1680x1050 screen: Default + 1280x1024 (1680x1050 is its own size, 1440x1080 is taller)");
+                Eq(GameRes.Choices(1920, 1080, null).Count, 5, "null = every size");
+                Eq(GameRes.Choices(1280, 1024, null).Count, 2, "a 5:4 screen: nothing narrower to stretch to, Laptop res still offered");
+                Eq(GameRes.Choices(1680, 1050, null).Count, 3, "a 1680x1050 screen: Default + 1280x1024 (1680x1050 is its own size, 1440x1080 is taller)");
                 Eq(GameRes.Choices(0, 0, null).Count, 0, "no screen, no choices");
+                Check(GameRes.Find(GameRes.Choices(2560, 1600, null), 2560, 1600).Name == "Default", "on a 2560x1600 screen Laptop res is just Default (no twin row)");
+                Check(GameRes.Find(GameRes.Choices(1920, 1080, new List<string>()), 2560, 1600) != null, "Laptop res even when the screen lists no such mode");
                 Check(GameRes.Find(GameRes.Choices(1920, 1080, null), 1440, 1080) != null, "Find by size");
                 Check(GameRes.Find(GameRes.Choices(1920, 1080, null), 1600, 900) == null, "an unknown size is not a choice");
             });
