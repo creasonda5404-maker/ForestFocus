@@ -6,7 +6,7 @@ Dynamic-Island-style pill; all of them are views of **one** shared timer.
 ## Run it
 
 ```
-C:\Users\acrj1\src\ForestFocus\dist\ForestFocus.exe
+<source folder>\dist\ForestFocus.exe
 ```
 
 Double-click the exe (no installer, no admin rights). Click any pill to open that display's dashboard, then
