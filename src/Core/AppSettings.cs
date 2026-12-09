@@ -82,6 +82,22 @@ namespace ForestFocus.Core
         [DataMember] public bool PcBrightness;        // brightness sliders in Tools > PC (off = no monitor is ever talked to)
         [DataMember] public bool GameDesktop;         // tabbed out of a game that leaves a black screen (Forza Horizon): clear it, show the desktop
 
+        // Game: crosshair (Game tab)
+        [DataMember] public string GameView;           // the Game tab's view: Crosshair (first) or Resolution
+        [DataMember] public bool CrosshairOn;          // a crosshair in the middle of the screen (off by default)
+        [DataMember] public string CrosshairWhen;      // Fortnite | Fullscreen | Always
+        [DataMember] public string CrosshairStyle;     // Crosshair.Styles
+        [DataMember] public string CrosshairColor;     // Invert or a colour name (Crosshair.Colors)
+        [DataMember] public int CrosshairLength, CrosshairThickness, CrosshairGap, CrosshairDot, CrosshairOutline, CrosshairOpacity;
+
+        public CrosshairSpec CrosshairSpec()
+        {
+            var s = new CrosshairSpec { Style = CrosshairStyle, Color = CrosshairColor, Length = CrosshairLength, Thickness = CrosshairThickness,
+                                        Gap = CrosshairGap, Dot = CrosshairDot, Outline = CrosshairOutline, Opacity = CrosshairOpacity };
+            Crosshair.Clamp(s);
+            return s;
+        }
+
         // Keys: hotkeys and commands for the running app (this part's fields go right below this line)
         [DataMember] public string[] Shortcuts;      // five keyboard shortcuts ("Ctrl+Alt+F"), "" = not set (ShortcutPlan slots)
 
@@ -146,6 +162,9 @@ namespace ForestFocus.Core
             // Pc defaults (right below this line)
             PcBrightness = true;
             GameDesktop = true;
+            GameView = "Crosshair";
+            CrosshairOn = false; CrosshairWhen = Crosshair.WhenFortnite; CrosshairStyle = Crosshair.Cross; CrosshairColor = Crosshair.Invert;
+            CrosshairLength = 6; CrosshairThickness = 2; CrosshairGap = 3; CrosshairDot = 2; CrosshairOutline = 0; CrosshairOpacity = 100;
 
             // Keys defaults (right below this line)
             Shortcuts = ShortcutPlan.Clean(null);   // none is set at the start
@@ -207,6 +226,10 @@ namespace ForestFocus.Core
             // Clip checks (right below this line)
 
             // Pc checks (right below this line)
+            if (GameView != "Resolution") GameView = "Crosshair";
+            CrosshairSpec ch = CrosshairSpec();
+            CrosshairWhen = Crosshair.CleanWhen(CrosshairWhen); CrosshairStyle = ch.Style; CrosshairColor = ch.Color;
+            CrosshairLength = ch.Length; CrosshairThickness = ch.Thickness; CrosshairGap = ch.Gap; CrosshairDot = ch.Dot; CrosshairOutline = ch.Outline; CrosshairOpacity = ch.Opacity;
 
             // Keys checks (right below this line)
             Shortcuts = ShortcutPlan.Clean(Shortcuts);

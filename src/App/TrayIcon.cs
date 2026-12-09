@@ -9,7 +9,7 @@ namespace ForestFocus.App
     {
         private readonly Controller _c;
         private readonly NotifyIcon _icon;
-        private readonly ToolStripMenuItem _show, _primary, _breakNow, _skip, _end;
+        private readonly ToolStripMenuItem _show, _primary, _breakNow, _skip, _end, _cross;
         private string _lastTip;
 
         public TrayIcon(Controller c)
@@ -30,6 +30,10 @@ namespace ForestFocus.App
             menu.Items.Add(_breakNow);
             menu.Items.Add(_skip);
             menu.Items.Add(_end);
+            menu.Items.Add(new ToolStripSeparator());
+            // the Game tab's crosshair: on/off in one click, the quick picks in its submenu
+            _cross = new ToolStripMenuItem("Crosshair");
+            menu.Items.Add(_cross);
             menu.Items.Add(new ToolStripSeparator());
             // Positioning acts on the island of the display under the mouse; "Reset" acts on all of them.
             var pos = new ToolStripMenuItem("Island position");
@@ -61,6 +65,37 @@ namespace ForestFocus.App
             _end.Enabled = e.InSession;
             IslandWindow w = _c.Manager.Nearest();
             _show.Text = w != null && w.IsDashOpen ? "Collapse Forest Focus" : "Show Forest Focus";
+            BuildCrossMenu();
+        }
+
+        /// <summary>The Crosshair submenu, built fresh each time the menu opens so the ticks match the settings.</summary>
+        private void BuildCrossMenu()
+        {
+            AppSettings s = _c.Settings;
+            _cross.DropDownItems.Clear();
+            _cross.Checked = s.CrosshairOn;
+            _cross.Text = s.CrosshairOn ? "Crosshair: on" : "Crosshair: off";
+            _cross.DropDownItems.Add(new ToolStripMenuItem(s.CrosshairOn ? "Turn off" : "Turn on", null, (o, e) => { s.CrosshairOn = !s.CrosshairOn; _c.CrosshairChanged(false); }) { Font = new Font(_cross.Font, System.Drawing.FontStyle.Bold) });
+            _cross.DropDownItems.Add(new ToolStripMenuItem("Adjust in the Game tab…", null, (o, e) => _c.ShowCrosshairTab()));
+            _cross.DropDownItems.Add(new ToolStripSeparator());
+            Pick("Shows", Crosshair.WhenNames, Crosshair.Whens, Crosshair.CleanWhen(s.CrosshairWhen), v => s.CrosshairWhen = v);
+            Pick("Style", Crosshair.StyleNames, Crosshair.Styles, s.CrosshairStyle, v => s.CrosshairStyle = v);
+            Pick("Colour", Crosshair.ColorNames, Crosshair.Colors, s.CrosshairColor, v => s.CrosshairColor = v);
+            var size = new ToolStripMenuItem("Size  (" + s.CrosshairLength + " px)");
+            size.DropDownItems.Add(new ToolStripMenuItem("Bigger", null, (o, e) => { s.CrosshairLength += 1; _c.CrosshairChanged(true); }));
+            size.DropDownItems.Add(new ToolStripMenuItem("Smaller", null, (o, e) => { s.CrosshairLength -= 1; _c.CrosshairChanged(true); }));
+            _cross.DropDownItems.Add(size);
+        }
+
+        private void Pick(string title, string[] names, string[] values, string current, Action<string> set)
+        {
+            var m = new ToolStripMenuItem(title);
+            for (int i = 0; i < names.Length; i++)
+            {
+                string v = values[i];
+                m.DropDownItems.Add(new ToolStripMenuItem(names[i], null, (o, e) => { set(v); _c.CrosshairChanged(true); }) { Checked = v == current });
+            }
+            _cross.DropDownItems.Add(m);
         }
 
         public void Update()

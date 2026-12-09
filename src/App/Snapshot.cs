@@ -160,6 +160,15 @@ namespace ForestFocus.App
                 if (tab == TabTools) { RefreshTools(); await Task.Delay(1100); RefreshTools(); }
                 if (tab == TabTools && parts.Length > 1 && parts[1] == "mixer") note += MixerNote();
                 if (tab == TabSettings && parts.Length > 1) { note += ScrollSettingsTo(parts[1].ToUpperInvariant()); await Task.Delay(250); }
+                int gameDown;
+                if (tab == TabGame && parts.Length > 1 && int.TryParse(parts[1], out gameDown) && _chPreview != null)
+                {
+                    DependencyObject d = _chPreview;
+                    while (d != null && !(d is ScrollViewer)) d = VisualTreeHelper.GetParent(d);
+                    var gsv = d as ScrollViewer;
+                    if (gsv != null) gsv.ScrollToVerticalOffset(gameDown);
+                    await Task.Delay(250);
+                }
                 if (tab == TabDuet)
                 {
                     for (int i = 0; i < 120 && _paneError == null && !(_pane != null && (_pane.OnScreen || _pane.Offline)); i++) await Task.Delay(250);

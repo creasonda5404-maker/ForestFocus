@@ -153,6 +153,45 @@ namespace ForestFocus.Tests
                 Check(GameRes.PcTarget(null, true, 2560, 1440, 1920, 1080).Same(1920, 1080), "bigger than the screen = its own size");
                 Check(GameRes.PcTarget(null, true, 0, 0, 1920, 1080).Same(1920, 1080), "no size = its own size");
             });
+
+            Run("crosshair: pixels of each style", () =>
+            {
+                Func<CrosshairSpec, int, int, int> at = (sp, dx, dy) => { int h; int[] m = Crosshair.Mask(sp, out h); int n = 2 * h + 1; return m[(h + dy) * n + h + dx]; };
+                var cross = new CrosshairSpec { Style = Crosshair.Cross, Length = 5, Thickness = 1, Gap = 2 };
+                Check(at(cross, 0, 0) == 0, "cross: the gap leaves the centre empty");
+                Check(at(cross, 2, 0) == 0 && at(cross, 3, 0) == 1 && at(cross, 7, 0) == 1 && at(cross, 8, 0) == 0, "cross: arm from gap+1 to gap+length");
+                Check(at(cross, -3, 0) == 1 && at(cross, 0, 3) == 1 && at(cross, 0, -3) == 1, "cross: four arms");
+                Check(at(cross, 3, 1) == 0, "cross: 1 px thick");
+                var tee = new CrosshairSpec { Style = Crosshair.T, Length = 5, Thickness = 1, Gap = 2 };
+                Check(at(tee, 0, -3) == 0 && at(tee, 0, 3) == 1, "T: no top arm");
+                var dot = new CrosshairSpec { Style = Crosshair.Dot, Dot = 1 };
+                int hd; int[] md = Crosshair.Mask(dot, out hd);
+                int count = 0; foreach (int v in md) if (v != 0) count++;
+                Check(count == 1 && at(dot, 0, 0) == 1, "1 px dot is one pixel");
+                var ring = new CrosshairSpec { Style = Crosshair.Circle, Length = 8, Thickness = 1 };
+                Check(at(ring, 8, 0) == 1 && at(ring, 0, -8) == 1 && at(ring, 0, 0) == 0 && at(ring, 4, 0) == 0, "circle: a ring of radius 8");
+                var ringDot = new CrosshairSpec { Style = Crosshair.CircleDot, Length = 8, Thickness = 1, Dot = 1 };
+                Check(at(ringDot, 0, 0) == 1, "circle + dot has the dot");
+                var x = new CrosshairSpec { Style = Crosshair.X, Length = 6, Thickness = 1, Gap = 0 };
+                Check(at(x, 3, 3) == 1 && at(x, -3, -3) == 1 && at(x, 3, 0) == 0, "X: diagonal arms");
+                var chev = new CrosshairSpec { Style = Crosshair.Chevron, Length = 6, Thickness = 1, Gap = 0 };
+                Check(at(chev, 0, 0) == 1 && at(chev, 2, 2) == 1 && at(chev, -2, 2) == 1 && at(chev, 0, -2) == 0, "chevron points up from the centre");
+                var thick = new CrosshairSpec { Style = Crosshair.Cross, Length = 5, Thickness = 2, Gap = 2 };
+                Check(at(thick, 4, 0) == 1 && at(thick, 4, -1) == 1 && at(thick, 4, 1) == 0, "an even thickness leans up");
+                var outl = new CrosshairSpec { Style = Crosshair.Cross, Length = 5, Thickness = 1, Gap = 2, Outline = 1 };
+                Check(at(outl, 4, 1) == 2 && at(outl, 4, 0) == 1 && at(outl, 4, 2) == 0, "1 px outline around the arm");
+                var big = new CrosshairSpec { Style = "Bogus", Length = 999, Thickness = -4, Gap = 99, Opacity = 5, Color = "Purple" };
+                Crosshair.Clamp(big);
+                Check(big.Style == Crosshair.Cross && big.Color == Crosshair.Invert && big.Length == Crosshair.MaxLength && big.Thickness == 1 && big.Gap == Crosshair.MaxGap && big.Opacity == Crosshair.MinOpacity, "silly values are clamped");
+                var st = new AppSettings();
+                Check(!st.CrosshairOn && st.CrosshairColor == Crosshair.Invert && st.CrosshairWhen == Crosshair.WhenFortnite, "defaults: off, inverted, Fortnite only");
+                int side = 0; foreach (string sty in Crosshair.Styles) { int h; int[] m = Crosshair.Mask(new CrosshairSpec { Style = sty, Length = Crosshair.MaxLength, Thickness = Crosshair.MaxThickness, Gap = Crosshair.MaxGap, Dot = Crosshair.MaxDot, Outline = Crosshair.MaxOutline }, out h);
+                    side = Math.Max(side, 2 * h + 1); bool edgeEmpty = true; int n = 2 * h + 1; for (int i = 0; i < n; i++) if (m[i] != 0 || m[(n - 1) * n + i] != 0 || m[i * n] != 0 || m[i * n + n - 1] != 0) edgeEmpty = false;
+                    Check(edgeEmpty, sty + ": biggest settings still fit inside the window"); }
+                Check(side < 140, "the window stays small (" + side + " px)");
+                List<int[]> runs = Crosshair.Runs(Crosshair.Mask(outl, out side), 2 * side + 1, true, false);
+                Check(runs.Count > 0 && runs.TrueForAll(r => r[2] > r[1]), "runs are non-empty");
+            });
         }
 
         private static int CountOf(string s, string part)

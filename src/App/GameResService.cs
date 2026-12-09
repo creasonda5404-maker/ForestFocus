@@ -24,6 +24,7 @@ namespace ForestFocus.App
         private static readonly string[] Launchers = { "FortniteClient-Win64-Shipping_EAC_EOS", "FortniteLauncher" };
 
         public readonly string IniPath;
+
         private readonly string _backupDir;
         private readonly DispatcherTimer _wait;
         private readonly Dispatcher _ui;
@@ -82,6 +83,19 @@ namespace ForestFocus.App
             try { ps = Process.GetProcessesByName(name); } catch (Exception) { return 0; }
             foreach (Process p in ps) p.Dispose();
             return ps.Length;
+        }
+
+        /// <summary>
+        /// Starts a game through its own launcher (Epic for Fortnite, Steam for MW4), like the desktop shortcuts.
+        /// Test runs only write a dry line.
+        /// </summary>
+        public void Launch(string game)
+        {
+            string url = game == "mw4" ? "steam://rungameid/1938090"
+                : "com.epicgames.launcher://apps/fn%3A4fe75bbc5a674f4f9b356b5c90567da5%3AFortnite?action=launch&silent=true";
+            if (TestArgs.Active) { Dry("game dry launch " + game); return; }
+            try { Process.Start(new ProcessStartInfo(url) { UseShellExecute = true }); }
+            catch (Exception ex) { Problem = "Could not start the game: " + ex.Message; Raise(); }
         }
 
         /// <summary>Whether Fortnite's settings file is there (Fortnite was started at least once).</summary>

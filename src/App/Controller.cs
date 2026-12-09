@@ -73,6 +73,22 @@ namespace ForestFocus.App
 
         // Game: the Game tab's Fortnite resolution switch
         public GameResService GameRes;
+        public CrosshairService Crosshair;
+
+        public void ShowCrosshairTab()
+        {
+            Settings.GameView = "Crosshair";
+            if (Manager != null && Manager.Nearest() != null) Manager.Nearest().ShowCrosshair();
+        }
+
+        /// <summary>A crosshair setting changed (from the Game tab or the tray): save, show it, redraw the tabs.</summary>
+        public void CrosshairChanged(bool preview)
+        {
+            Settings.Normalize();
+            SaveSettings();
+            if (Crosshair != null) { if (preview) Crosshair.Preview(); else Crosshair.Update(); }
+            if (Manager != null) foreach (IslandWindow w in Manager.Windows) w.CrosshairSettingsChanged();
+        }
 
         // Keys: this part's services (right below this line)
         public Hotkeys Keys;            // the shortcuts that work from other programs (none by default)
@@ -177,6 +193,7 @@ namespace ForestFocus.App
             Calendar = new CalendarService(Application.Current.Dispatcher, DataDir, () => Settings);
             Battery = new BatteryService(Application.Current.Dispatcher, () => Settings);
             GameRes = new GameResService(Application.Current.Dispatcher, DataDir);
+            Crosshair = new CrosshairService(Application.Current.Dispatcher, () => Settings);
             Auto = new Automations(this);
             // Time: created here (right below this line)
             Time = new TimeService(this);
@@ -722,6 +739,7 @@ namespace ForestFocus.App
             // Keys: stopped here (right below this line)
             try { if (Keys != null) Keys.Dispose(); } catch (Exception) { }
             try { if (GameRes != null) GameRes.Dispose(); } catch (Exception) { }
+            try { if (Crosshair != null) Crosshair.Dispose(); } catch (Exception) { }
 
             // Pill: stopped here (right below this line)
             try { if (Pulse != null) Pulse.Dispose(); } catch (Exception) { }

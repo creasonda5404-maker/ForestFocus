@@ -111,8 +111,82 @@ namespace ForestFocus.App
             sp.Children.Add(_gmNote);
 
             sv.Content = sp;
+
+            // two views, like Tools: Crosshair (first, quickest to reach) and Resolution
+            p.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            p.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            p.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+            UIElement play = BuildPlayRow();
+            Grid.SetRow(play, 1);
+            p.Children.Add(play);
+            var chips = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 6) };
+            var chSv = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Focusable = false, PanningMode = PanningMode.VerticalOnly, Margin = new Thickness(0, 0, -8, 0) };
+            _chHost = new Border { Margin = new Thickness(0, 0, 8, 0) };
+            _chHost.Child = BuildCrosshair();
+            chSv.Content = _chHost;
+            Grid.SetRow(sv, 2);
+            Grid.SetRow(chSv, 2);
+            p.Children.Add(chips);
             p.Children.Add(sv);
+            p.Children.Add(chSv);
+            string group = "gv" + Guid.NewGuid().ToString("N");
+            Action<string> show = v =>
+            {
+                chSv.Visibility = v == "Crosshair" ? Visibility.Visible : Visibility.Collapsed;
+                sv.Visibility = v == "Crosshair" ? Visibility.Collapsed : Visibility.Visible;
+            };
+            foreach (string[] view in new[] { new[] { "Crosshair", "\uE710", "Crosshair: style, colour, on and off" }, new[] { "Resolution", "\uE7F4", "Resolution: Fortnite's size" } })
+            {
+                string id = view[0];
+                var content = new StackPanel { Orientation = Orientation.Horizontal, Height = 16 };
+                var vIcon = new TextBlock { Text = view[1], FontSize = 12.5, VerticalAlignment = VerticalAlignment.Center };
+                vIcon.SetResourceReference(TextBlock.FontFamilyProperty, "IconFont");
+                content.Children.Add(vIcon);
+                content.Children.Add(new TextBlock { Text = id, Padding = new Thickness(6, 0, 0, 1), VerticalAlignment = VerticalAlignment.Center });
+                var rb = new RadioButton { Content = content, GroupName = group, ToolTip = view[2], IsChecked = _c.Settings.GameView == id };
+                rb.SetResourceReference(StyleProperty, "Chip");
+                AutomationProperties.SetName(rb, id);
+                if (id == "Crosshair") _gmCrossChip = rb;
+                rb.Checked += (s, e) => { _c.Settings.GameView = id; _c.SaveSettings(); show(id); if (id == "Resolution") RefreshGame(); };
+                chips.Children.Add(rb);
+            }
+            show(_c.Settings.GameView == "Resolution" ? "Resolution" : "Crosshair");
             return p;
+        }
+
+        /// <summary>Two launch buttons, Fortnite (Epic) and MW4 (Steam), side by side under the view chips.</summary>
+        private UIElement BuildPlayRow()
+        {
+            var g = new Grid { Margin = new Thickness(0, 0, 0, 8) };
+            g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(6) });
+            g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            string[][] games = { new[] { "fortnite", "Fortnite", "Epic" }, new[] { "mw4", "MW4", "Steam" } };
+            for (int i = 0; i < games.Length; i++)
+            {
+                string id = games[i][0];
+                var row = new StackPanel { Orientation = Orientation.Horizontal };
+                TextBlock icon = Glyph("", 12, "Sage");
+                icon.VerticalAlignment = VerticalAlignment.Center;
+                icon.Margin = new Thickness(0, 1, 8, 0);
+                row.Children.Add(icon);
+                TextBlock name = Text(games[i][1], 13, "Cream", FontWeights.SemiBold, null);
+                name.VerticalAlignment = VerticalAlignment.Center;
+                row.Children.Add(name);
+                TextBlock via = Text(games[i][2], 11.5, "Muted", FontWeights.Normal, null);
+                via.VerticalAlignment = VerticalAlignment.Center;
+                via.Margin = new Thickness(7, 1, 0, 0);
+                row.Children.Add(via);
+                var box = new Border { CornerRadius = new CornerRadius(12), BorderThickness = new Thickness(1), Padding = new Thickness(12, 7, 10, 8), Child = row };
+                box.SetResourceReference(Border.BackgroundProperty, "Surface");
+                box.SetResourceReference(Border.BorderBrushProperty, "Hairline");
+                Button b = Btn("RowButton", box, "Play " + games[i][1] + " (opens " + games[i][2] + ")", (s, e) => { if (_c.GameRes != null) _c.GameRes.Launch(id); });
+                b.Padding = new Thickness(0);
+                AutomationProperties.SetName(b, "Play " + games[i][1]);
+                Grid.SetColumn(b, i * 2);
+                g.Children.Add(b);
+            }
+            return g;
         }
 
         /// <summary>The Game tab came on screen / left it.</summary>
